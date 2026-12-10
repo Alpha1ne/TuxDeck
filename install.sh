@@ -8,16 +8,15 @@ CERTS=/etc/tuxdeck
 
 if command -v apt-get >/dev/null; then
     apt-get update
-    apt-get install -y python3 python3-venv openssl openssh-server
-    SSH_UNIT=ssh
+    apt-get install -y python3 python3-venv openssl
+    PAM_FILE=debian
 elif command -v dnf >/dev/null; then
-    dnf install -y python3 openssl openssh-server
-    SSH_UNIT=sshd
+    dnf install -y python3 openssl
+    PAM_FILE=rhel
 else
     echo "Unsupported distro (needs apt or dnf)."; exit 1
 fi
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { echo "Python 3.9 or newer is needed."; exit 1; }
-systemctl enable --now "$SSH_UNIT"
 
 id tuxdeck >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin tuxdeck
 umask 022
@@ -35,8 +34,11 @@ chown root:tuxdeck "$CERTS/key.pem"
 chmod 640 "$CERTS/key.pem"
 chmod 644 "$CERTS/cert.pem"
 
-cp "$SRC/tuxdeck.service" /etc/systemd/system/
+install -m 644 "$SRC/pam/$PAM_FILE" /etc/pam.d/tuxdeck
+cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.service" /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable tuxdeck-session.socket
+systemctl restart tuxdeck-session.socket
 systemctl enable tuxdeck
 systemctl restart tuxdeck
 sleep 3
@@ -49,7 +51,4 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     echo "Firewall is on. To allow your LAN: sudo ufw allow from <your-subnet> to any port 9443 proto tcp"
 elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     echo "Firewall is on. To allow access: sudo firewall-cmd --permanent --add-port=9443/tcp && sudo firewall-cmd --reload"
-fi
-if ! sshd -T 2>/dev/null | grep -qx "passwordauthentication yes"; then
-    echo "NOTE: SSH password login looks disabled; the dashboard login needs it for 127.0.0.1. See README."
 fi

@@ -1,0 +1,10 @@
+[Unit]
+Description=TuxDeck login session
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/session.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+PrivateTmp=true

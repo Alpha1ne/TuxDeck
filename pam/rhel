@@ -1,0 +1,3 @@
+auth     include  password-auth
+account  required pam_nologin.so
+account  include  password-auth

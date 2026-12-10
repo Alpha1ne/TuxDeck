@@ -1,0 +1,109 @@
+#!/usr/bin/python3
+"""Login helper, started by systemd (as root) for each connection.
+
+Reads one login request, checks it with PAM, drops to that user and
+replaces itself with bridge.py. Standard library only.
+"""
+import ctypes
+import ctypes.util
+import json
+import os
+import pwd
+import signal
+import sys
+from ctypes import CFUNCTYPE, POINTER, byref, c_char_p, c_int, c_void_p
+
+BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bridge.py")
+PAM_SERVICE = b"tuxdeck"
+PAM_RHOST, PAM_PROMPT_ECHO_OFF, PAM_DISALLOW_NULL_AUTHTOK = 4, 1, 1
+PAM_CONV_ERR = 19
+
+
+class Message(ctypes.Structure):
+    _fields_ = [("style", c_int), ("text", c_char_p)]
+
+
+class Response(ctypes.Structure):
+    _fields_ = [("resp", c_void_p), ("retcode", c_int)]
+
+
+CONVERSE = CFUNCTYPE(c_int, c_int, POINTER(POINTER(Message)),
+                     POINTER(POINTER(Response)), c_void_p)
+
+
+class Conversation(ctypes.Structure):
+    _fields_ = [("conv", CONVERSE), ("appdata", c_void_p)]
+
+
+def pam_check(user, password, address):
+    """True if PAM accepts the password and the account may log in."""
+    libc = ctypes.CDLL(None)
+    libc.calloc.restype = libc.strdup.restype = c_void_p
+    libc.calloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+    libc.strdup.argtypes = [c_char_p]
+    pam = ctypes.CDLL(ctypes.util.find_library("pam") or "libpam.so.0")
+    pam.pam_start.argtypes = [c_char_p, c_char_p, POINTER(Conversation), POINTER(c_void_p)]
+    pam.pam_set_item.argtypes = [c_void_p, c_int, c_char_p]
+    for name in ("pam_authenticate", "pam_acct_mgmt", "pam_end"):
+        getattr(pam, name).argtypes = [c_void_p, c_int]
+
+    @CONVERSE
+    def converse(count, messages, responses, _data):
+        memory = libc.calloc(count, ctypes.sizeof(Response))
+        if not memory:
+            return PAM_CONV_ERR
+        responses[0] = ctypes.cast(memory, POINTER(Response))
+        for i in range(count):
+            if messages[i].contents.style == PAM_PROMPT_ECHO_OFF:
+                responses[0][i].resp = libc.strdup(password.encode())
+        return 0
+
+    conversation = Conversation(converse, None)
+    handle = c_void_p()
+    if pam.pam_start(PAM_SERVICE, user.encode(), byref(conversation), byref(handle)):
+        return False
+    pam.pam_set_item(handle, PAM_RHOST, address.encode())
+    result = pam.pam_authenticate(handle, PAM_DISALLOW_NULL_AUTHTOK)
+    if result == 0:
+        result = pam.pam_acct_mgmt(handle, PAM_DISALLOW_NULL_AUTHTOK)
+    pam.pam_end(handle, result)
+    return result == 0
+
+
+def reply(data):
+    os.write(1, (json.dumps(data) + "\n").encode())
+
+
+def main():
+    signal.alarm(30)  # give up if no complete request or PAM hangs
+    try:
+        request = json.loads(sys.stdin.buffer.readline(8192))
+        user, password = str(request["user"]), str(request["password"])
+        address = str(request.get("address", ""))
+        if "\0" in user + password + address:
+            raise ValueError
+        account = pwd.getpwnam(user)
+        accepted = pam_check(account.pw_name, password, address)
+    except (ValueError, KeyError, TypeError):
+        accepted = False
+    if not accepted:
+        return reply({"error": "Wrong username or password."})
+    if account.pw_uid == 0:
+        return reply({"error": "Root login is not allowed. Use a normal account."})
+    if os.path.basename(account.pw_shell) in ("nologin", "false"):
+        return reply({"error": "This account is not allowed to log in."})
+
+    # Drop root for good before running anything else.
+    os.initgroups(account.pw_name, account.pw_gid)
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
+    os.chdir("/")
+    reply({"ok": True})
+    signal.alarm(0)
+    os.execve("/usr/bin/python3", ["python3", "-I", BRIDGE], {
+        "HOME": account.pw_dir, "USER": account.pw_name,
+        "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+
+
+if __name__ == "__main__":
+    main()

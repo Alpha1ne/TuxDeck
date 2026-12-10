@@ -1,20 +1,18 @@
-"""Web server: checks the login over SSH to localhost, then relays the bridge."""
+"""Web server: passes the login to the PAM helper, then relays the bridge."""
 import asyncio
-import glob
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import asyncssh
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 BASE = Path(__file__).resolve().parent.parent
-BRIDGE = f"python3 {BASE / 'app' / 'bridge.py'}"
-SSH_PORT = 22
+HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
 MAX_FAILURES, WINDOW = 5, 300  # 5 failed logins per 5 minutes per address
 
 log = logging.getLogger("uvicorn.error")
@@ -34,16 +32,6 @@ async def security_headers(request, call_next):
 @app.get("/")
 def index():
     return FileResponse(BASE / "static" / "index.html")
-
-
-def known_hosts():
-    """Trust only this machine's own SSH host keys."""
-    lines = []
-    for path in glob.glob("/etc/ssh/ssh_host_*_key.pub"):
-        key = " ".join(Path(path).read_text().split()[:2])
-        host = "127.0.0.1" if SSH_PORT == 22 else f"[127.0.0.1]:{SSH_PORT}"
-        lines.append(f"{host} {key}")
-    return asyncssh.import_known_hosts("\n".join(lines) + "\n")
 
 
 def recent_failures(address):
@@ -72,39 +60,41 @@ async def session(ws: WebSocket):
 
     if recent_failures(address) >= MAX_FAILURES:
         return await fail("Too many failed logins. Wait 5 minutes.")
-    if user == "root":
-        return await fail("Root login is not allowed. Use a normal account.")
     # Count the attempt before checking it, so parallel guesses are limited too.
     attempt = time.monotonic()
     failures[address].append(attempt)
+    writer = None
     try:
-        conn = await asyncssh.connect(
-            "127.0.0.1", SSH_PORT, username=user, password=password,
-            known_hosts=known_hosts(), client_keys=None, agent_path=None,
-            config=None, login_timeout=15)
-    except asyncssh.PermissionDenied:
+        reader, writer = await asyncio.open_unix_connection(HELPER, limit=4 * 1024 * 1024)
+        request = {"user": user, "password": password, "address": address}
+        writer.write((json.dumps(request) + "\n").encode())
+        await writer.drain()
+        answer = json.loads(await asyncio.wait_for(reader.readline(), 40))
+    except (OSError, ValueError, asyncio.TimeoutError) as error:
+        log.error("Login helper failed: %s", error)
+        if writer:
+            writer.close()
+        return await fail("Login service is not available.")
+    del password, login, request
+    if "error" in answer:
+        writer.close()
         log.warning("Failed login for %r from %s", user, address)
-        return await fail("Wrong username or password.")
-    except (OSError, asyncssh.Error) as error:
-        log.error("SSH to localhost failed: %s", error)
-        return await fail("Cannot reach SSH on this server.")
-    del password, login
+        return await fail(answer["error"])
     if attempt in failures.get(address, []):
         failures[address].remove(attempt)
     log.info("Login by %r from %s", user, address)
 
     async def relay():
-        async with conn.create_process(BRIDGE) as process:
-            async for line in process.stdout:
-                await ws.send_text(line)
+        while line := await reader.readline():
+            await ws.send_text(line.decode(errors="replace"))
 
     async def watch_browser():
         while True:
             await ws.receive_text()
 
-    async with conn:
-        tasks = [asyncio.create_task(relay()), asyncio.create_task(watch_browser())]
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+    tasks = [asyncio.create_task(relay()), asyncio.create_task(watch_browser())]
+    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    writer.close()  # the bridge exits when its connection closes

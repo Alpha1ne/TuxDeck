@@ -1,0 +1,13 @@
+[Unit]
+Description=TuxDeck login socket
+
+[Socket]
+ListenStream=/run/tuxdeck.sock
+SocketUser=root
+SocketGroup=tuxdeck
+SocketMode=0660
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

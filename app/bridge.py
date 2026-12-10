@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bridge: prints server health as one JSON line every 2 seconds."""
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -91,5 +92,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (KeyboardInterrupt, BrokenPipeError):
+    except KeyboardInterrupt:
         pass
+    except ConnectionError:
+        # The browser went away; discard unsent output so Python exits quietly.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)

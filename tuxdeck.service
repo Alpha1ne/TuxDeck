@@ -1,6 +1,8 @@
 [Unit]
 Description=TuxDeck web dashboard
 After=network.target
+Requires=tuxdeck-session.socket
+After=tuxdeck-session.socket
 
 [Service]
 User=tuxdeck

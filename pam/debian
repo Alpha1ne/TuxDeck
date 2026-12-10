@@ -1,0 +1,3 @@
+@include common-auth
+account required pam_nologin.so
+@include common-account

@@ -2,24 +2,26 @@
 # Builds tuxdeck_<version>_all.deb in the project folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=0.1.0
+VERSION=0.2.0
 umask 022
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 chmod 755 "$ROOT"
-mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/tuxdeck/app" "$ROOT/opt/tuxdeck/static" "$ROOT/lib/systemd/system"
+mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/tuxdeck/app" "$ROOT/opt/tuxdeck/static" "$ROOT/lib/systemd/system" "$ROOT/etc/pam.d"
 cp app/*.py "$ROOT/opt/tuxdeck/app/"
 cp static/* "$ROOT/opt/tuxdeck/static/"
 cp requirements.txt "$ROOT/opt/tuxdeck/"
-cp tuxdeck.service "$ROOT/lib/systemd/system/"
-chmod -R u=rwX,go=rX "$ROOT/opt" "$ROOT/lib"
+cp tuxdeck.service tuxdeck-session.socket tuxdeck-session@.service "$ROOT/lib/systemd/system/"
+cp pam/debian "$ROOT/etc/pam.d/tuxdeck"
+chmod -R u=rwX,go=rX "$ROOT/opt" "$ROOT/lib" "$ROOT/etc"
+echo /etc/pam.d/tuxdeck > "$ROOT/DEBIAN/conffiles"
 
 cat > "$ROOT/DEBIAN/control" <<CONTROL
 Package: tuxdeck
 Version: $VERSION
 Architecture: all
 Maintainer: Alpha1ne <Alpha1ne@users.noreply.github.com>
-Depends: python3 (>= 3.9), python3-venv, openssl, openssh-server, adduser
+Depends: python3 (>= 3.9), python3-venv, openssl, libpam-runtime, adduser
 Section: admin
 Priority: optional
 Description: Small Cockpit-style web dashboard for Linux servers
@@ -45,7 +47,8 @@ chmod 640 /etc/tuxdeck/key.pem
 chmod 644 /etc/tuxdeck/cert.pem
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    systemctl enable --now ssh
+    systemctl enable tuxdeck-session.socket
+    systemctl restart tuxdeck-session.socket
     systemctl enable tuxdeck
     systemctl restart tuxdeck
 fi
@@ -56,7 +59,7 @@ cat > "$ROOT/DEBIAN/prerm" <<'PRERM'
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now tuxdeck || true
+    systemctl disable --now tuxdeck tuxdeck-session.socket || true
 fi
 PRERM
 
