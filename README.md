@@ -3,13 +3,14 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** early version (0.2.0), read-only. The PAM login is new and has not had a security review.
+> **Status:** early version (0.3.0), read-only. The PAM login is new and has not had a security review.
 
 ## Features
 
 - Log in with a Linux username and password (checked by PAM, as Cockpit does)
 - Live CPU, RAM and disk usage, plus uptime
 - systemd service list with a filter; failed services are listed first
+- Listening TCP and UDP ports, with a check for whether a port number is free
 - Recent warnings and errors from the journal
 - HTTPS with a certificate generated on each install
 - No database
@@ -39,7 +40,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.2.0_all.deb
+sudo apt install ./tuxdeck_0.3.0_all.deb
 ```
 
 ## Usage
@@ -65,7 +66,7 @@ Web app (FastAPI, runs as the unprivileged "tuxdeck" user)
   |  /run/tuxdeck.sock
 session.py (started by systemd as root: PAM check, then drops to your user)
   |
-bridge.py (runs as you) -> /proc, systemctl, journalctl
+bridge.py (runs as you) -> /proc, systemctl, journalctl, ss
 ```
 
 ## Security

@@ -54,6 +54,28 @@ def logs():
     return run(["journalctl", "-p", "warning", "-n", "50", "--no-pager", "-o", "short"])
 
 
+def ports():
+    """Listening TCP and UDP ports, or None if they could not be read."""
+    lines = run(["ss", "-H", "-tuln"])
+    if not lines:
+        return None
+    found = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        address, _, port = parts[4].rpartition(":")
+        if port.isdigit():
+            found.setdefault((int(port), parts[0]), set()).add(address)
+    rows = []
+    for (port, protocol), addresses in sorted(found.items()):
+        local = all(a.startswith(("127.", "[::1]", "[::ffff:127.")) for a in addresses)
+        rows.append({"port": port, "protocol": protocol,
+                     "addresses": sorted(addresses),
+                     "scope": "this server only" if local else "network"})
+    return rows
+
+
 def snapshot(previous):
     """Build one reading. CPU usage is the change since the previous one."""
     idle, total = cpu_times()
@@ -80,9 +102,10 @@ def main():
     while True:
         time.sleep(1 if once else 2)
         data, previous = snapshot(previous)
-        if count % 5 == 0:  # services and logs every 10 seconds
+        if count % 5 == 0:  # services, ports and logs every 10 seconds
             data["services"] = services()
             data["logs"] = logs()
+            data["ports"] = ports()
         count += 1
         print(json.dumps(data), flush=True)
         if once:

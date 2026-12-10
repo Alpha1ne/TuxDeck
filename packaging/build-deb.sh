@@ -2,7 +2,7 @@
 # Builds tuxdeck_<version>_all.deb in the project folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=0.2.0
+VERSION=0.3.0
 umask 022
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
@@ -21,7 +21,7 @@ Package: tuxdeck
 Version: $VERSION
 Architecture: all
 Maintainer: Alpha1ne <Alpha1ne@users.noreply.github.com>
-Depends: python3 (>= 3.9), python3-venv, openssl, libpam-runtime, adduser
+Depends: python3 (>= 3.9), python3-venv, openssl, libpam-runtime, iproute2, adduser
 Section: admin
 Priority: optional
 Description: Small Cockpit-style web dashboard for Linux servers

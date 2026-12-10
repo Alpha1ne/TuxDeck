@@ -102,7 +102,7 @@ def main():
     signal.alarm(0)
     os.execve("/usr/bin/python3", ["python3", "-I", BRIDGE], {
         "HOME": account.pw_dir, "USER": account.pw_name,
-        "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C.UTF-8"})
 
 
 if __name__ == "__main__":

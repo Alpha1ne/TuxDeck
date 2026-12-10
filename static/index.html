@@ -24,6 +24,13 @@
   <h2>Services</h2>
   <input id="filter" placeholder="Filter services">
   <div class="scroll"><table><tbody id="services"></tbody></table></div>
+  <h2>Ports in use</h2>
+  <input id="port" type="number" min="1" max="65535" placeholder="Check a port number">
+  <p id="port-result" role="status"></p>
+  <div class="scroll"><table>
+    <thead><tr><th>Port</th><th>Protocol</th><th>Listening on</th><th>Reachable from</th></tr></thead>
+    <tbody id="ports"></tbody>
+  </table></div>
   <h2>Recent warnings and errors</h2>
   <pre id="logs" class="scroll"></pre>
 </main>
