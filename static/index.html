@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TuxDeck</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<form id="login">
+  <h1>TuxDeck</h1>
+  <input id="user" placeholder="Linux username" autocomplete="username" required>
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button>Log in</button>
+  <p id="message" role="alert"></p>
+</form>
+<main id="dash" hidden>
+  <header><h1 id="host"></h1><span id="uptime"></span><button id="logout">Log out</button></header>
+  <section class="cards">
+    <div class="card">CPU <b id="cpu"></b><meter id="cpu-m" max="100" high="85"></meter></div>
+    <div class="card">RAM <b id="ram"></b><meter id="ram-m" max="100" high="85"></meter></div>
+    <div class="card">Disk <b id="disk"></b><meter id="disk-m" max="100" high="85"></meter></div>
+  </section>
+  <h2>Services</h2>
+  <input id="filter" placeholder="Filter services">
+  <div class="scroll"><table><tbody id="services"></tbody></table></div>
+  <h2>Recent warnings and errors</h2>
+  <pre id="logs" class="scroll"></pre>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

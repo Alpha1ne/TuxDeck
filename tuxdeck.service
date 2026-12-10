@@ -1,0 +1,16 @@
+[Unit]
+Description=TuxDeck web dashboard
+After=network.target
+
+[Service]
+User=tuxdeck
+WorkingDirectory=/opt/tuxdeck
+ExecStart=/opt/tuxdeck/venv/bin/uvicorn app.server:app --host 0.0.0.0 --port 9443 --ssl-keyfile /etc/tuxdeck/key.pem --ssl-certfile /etc/tuxdeck/cert.pem
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
