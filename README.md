@@ -7,10 +7,20 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** early version (0.5.1), read-only. The PAM login is new and has not had a security review.
+> **Status:** early version (0.6.0), read-only. The PAM login has not had a security review.
+
+## Screenshots
+
+Shown with sample data.
+
+![Overview with the 3D server rack](docs/overview.png)
+
+![Security panel with SSH login activity](docs/security.png)
 
 ## Features
 
+- **Security panel:** failed SSH attempts by source address, successful logins and who is logged
+  in now, with brute-force flags mapped to MITRE ATT&CK
 - Dark control-room interface with a rotatable, detailed 3D server rack: fans, memory modules, drive bays, service lights,
   network jacks and a log screen, all driven by live data
 - Usage gauges, a 2-minute CPU/RAM graph and a "needs attention" list
@@ -67,17 +77,30 @@ If a firewall is active, allow port `9443/tcp` from your own network only.
 | Restart | `sudo systemctl restart tuxdeck` |
 | View TuxDeck's logs | `sudo journalctl -u tuxdeck` |
 
-## How it works
+## Architecture
 
+```mermaid
+flowchart TD
+    B[Browser] -->|HTTPS and WebSocket| W["Web app (FastAPI)<br/>unprivileged tuxdeck user"]
+    W -->|"/run/tuxdeck.sock"| H["session.py<br/>root: PAM check, then drops privileges"]
+    H -->|runs as the logged-in user| R["bridge.py"]
+    R --> P["/proc"]
+    R --> S["systemctl, loginctl, ss"]
+    R --> J["journalctl"]
 ```
-Browser
-  |  HTTPS + WebSocket
-Web app (FastAPI, runs as the unprivileged "tuxdeck" user)
-  |  /run/tuxdeck.sock
-session.py (started by systemd as root: PAM check, then drops to your user)
-  |
-bridge.py (runs as you) -> /proc, systemctl, journalctl, ss
-```
+
+## Security panel
+
+| Indicator | Rule (last 24 hours) | MITRE ATT&CK |
+|---|---|---|
+| Brute force | 5 or more failed attempts from one address | [T1110](https://attack.mitre.org/techniques/T1110/) |
+| Login after failures | A successful login from that address after the 5th failure | [T1078](https://attack.mitre.org/techniques/T1078/) |
+
+- Reads only `sshd` messages logged as root, so ordinary users cannot plant fake entries.
+- A username containing a fake address does not change the reported source.
+- Needs the `systemd-journal`, `adm` or `wheel` group.
+- Indicators are prompts to investigate, not proof of an attack. Very busy servers are limited
+  to the newest 20,000 messages.
 
 ## Security
 
@@ -112,6 +135,7 @@ bridge.py (runs as you) -> /proc, systemctl, journalctl, ss
 | `app/server.py` | Web server |
 | `app/session.py` | PAM login helper |
 | `pam/` | PAM settings for Debian and RHEL |
+| `tests/` | Parser tests: `python3 -m unittest discover tests` |
 | `app/bridge.py` | Collects system information |
 | `static/` | Web page (`rack.js` draws the 3D view) |
 | `install.sh`, `uninstall.sh` | Script-based setup and removal |
@@ -145,5 +169,8 @@ Update later with `sudo apt update && sudo apt upgrade`.
 ## Roadmap
 
 - Publish the APT repository
-- Security panel: failed SSH logins, open ports, logged-in users
 - Start, stop and restart for approved services
+
+## License
+
+[MIT](LICENSE)

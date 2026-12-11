@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-let socket, services = [], ports = null, logLines = 0, recent = [];
+let socket, services = [], ports = null, logLines = 0, recent = [], security = null;
 const history = { cpu: [], ram: [] };
 const BLUE = "#35c8ff", AMBER = "#ffb84d", RED = "#ff5d6c";
 const level = (v) => (v >= 90 ? RED : v >= 75 ? AMBER : BLUE);
@@ -72,6 +72,41 @@ function drawChart() {
   }
 }
 
+function fillTable(id, rows, empty) {
+  const list = rows.length ? rows : [{ cells: [empty] }];
+  $(id).replaceChildren(...list.map(({ cells, bad }) => {
+    const row = document.createElement("tr");
+    for (const text of cells) {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      row.append(cell);
+    }
+    if (bad) row.className = "failed";
+    return row;
+  }));
+}
+
+const when = (seconds) => new Date(seconds * 1000).toLocaleString();
+
+function showSecurity() {
+  const ssh = security.ssh;
+  $("s-failed").textContent = ssh ? ssh.failed : "-";
+  $("s-sources").textContent = ssh ? ssh.source_count : "-";
+  $("s-success").textContent = ssh ? ssh.success_count : "-";
+  $("s-sessions").textContent = security.sessions.length;
+  $("s-failed").className = ssh && ssh.brute_count ? "bad" : "";
+  $("s-note").textContent = ssh ? "" :
+    "This user cannot read SSH logs. Add it to the systemd-journal group, then log in again.";
+  fillTable("s-attackers", (ssh ? ssh.sources : []).map((s) => ({
+    cells: [s.ip, s.attempts, s.users.join(", "), when(s.last),
+      s.then_success ? "Login succeeded after failures (T1078)" : s.brute ? "Brute force (T1110)" : "Low"],
+    bad: s.brute,
+  })), ssh ? "No failed attempts" : "Not available");
+  fillTable("s-logins", (ssh ? ssh.successes : []).map((s) => ({ cells: [when(s.time), s.user, s.ip, s.method] })),
+    ssh ? "No logins in the last 24 hours" : "Not available");
+  fillTable("s-who", security.sessions.map((s) => ({ cells: [s.user, s.from, s.tty] })), "No open sessions");
+}
+
 function summarise(data) {
   const failed = services.filter((s) => s.active === "failed");
   const active = services.filter((s) => s.active === "active").length;
@@ -83,6 +118,9 @@ function summarise(data) {
   $("n-failed").className = failed.length ? "bad" : "";
 
   const alerts = failed.map((s) => `${s.name} has failed`);
+  const ssh = security && security.ssh;
+  if (ssh && ssh.compromise_count) alerts.unshift("SSH login succeeded after repeated failures");
+  if (ssh && ssh.brute_count) alerts.push(`Brute-force pattern from ${ssh.brute_count} address(es)`);
   for (const [key, label] of [["cpu", "CPU"], ["ram", "RAM"], ["disk", "Disk"]]) {
     if (data[`${key}_percent`] >= 90) alerts.push(`${label} usage is very high`);
   }
@@ -122,6 +160,7 @@ function update(data) {
   drawChart();
   if (data.services) { services = data.services; showServices(); }
   if (data.ports !== undefined) { ports = data.ports; showPorts(); }
+  if (data.security) { security = data.security; showSecurity(); }
   if (data.logs) {
     $("logs").textContent = data.logs.join("\n");
     const entries = data.logs.filter((line) => !line.startsWith("--"));

@@ -23,6 +23,7 @@
     <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="42" height="42">
     <button data-view="overview" class="on">Overview</button>
     <button data-view="services">Services</button>
+    <button data-view="security">Security</button>
     <button data-view="ports">Ports</button>
     <button data-view="logs">Logs</button>
     <button id="logout">Log out</button>
@@ -74,6 +75,39 @@
         <thead><tr><th>Name</th><th>Status</th><th>State</th></tr></thead>
         <tbody id="services"></tbody>
       </table></div>
+    </section>
+
+    <section id="view-security" class="view" hidden>
+      <div class="panel tiles four">
+        <div><b id="s-failed">-</b><span>Failed SSH attempts (24h)</span></div>
+        <div><b id="s-sources">-</b><span>Source addresses</span></div>
+        <div><b id="s-success">-</b><span>Successful logins (24h)</span></div>
+        <div><b id="s-sessions">-</b><span>Sessions open now</span></div>
+      </div>
+      <p id="s-note" role="status"></p>
+      <div class="panel">
+        <h2>Failed attempts by source</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Address</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>Assessment</th></tr></thead>
+          <tbody id="s-attackers"></tbody>
+        </table></div>
+      </div>
+      <div class="panel">
+        <h2>Recent successful SSH logins</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Time</th><th>User</th><th>Address</th><th>Method</th></tr></thead>
+          <tbody id="s-logins"></tbody>
+        </table></div>
+      </div>
+      <div class="panel">
+        <h2>Logged in now</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>User</th><th>From</th><th>Terminal</th></tr></thead>
+          <tbody id="s-who"></tbody>
+        </table></div>
+      </div>
+      <p class="muted">MITRE ATT&amp;CK: T1110 Brute Force (5 or more failures from one address),
+        T1078 Valid Accounts (a successful login after that). These are indicators to investigate, not proof.</p>
     </section>
 
     <section id="view-ports" class="view panel" hidden>
