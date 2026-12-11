@@ -52,3 +52,33 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
 elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     echo "Firewall is on. To allow access: sudo firewall-cmd --permanent --add-port=9443/tcp && sudo firewall-cmd --reload"
 fi
+
+# Offer to set up a login user. Skipped when there is no terminal to ask on.
+setup_user() {
+    local name answer
+    echo
+    read -rp "Dashboard username to create [deck, or 'skip']: " name </dev/tty
+    name="${name:-deck}"
+    [ "$name" = "skip" ] && return 0
+    if id "$name" >/dev/null 2>&1; then
+        if [ "$(id -u "$name")" -lt 1000 ]; then
+            echo "'$name' is a system account. Nothing changed."; return 0
+        fi
+        read -rp "User '$name' already exists. Set a new password? [y/N]: " answer </dev/tty
+        [[ "$answer" == [yY] ]] || return 0
+    else
+        if ! [[ "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+            echo "Use lowercase letters, digits, - or _. Nothing changed."; return 0
+        fi
+        useradd --create-home --shell /bin/bash "$name"
+    fi
+    getent group systemd-journal >/dev/null && usermod -aG systemd-journal "$name"
+    # passwd hides what is typed, so the password never appears on screen or in history.
+    passwd "$name" </dev/tty || echo "Password not set. Run: sudo passwd $name"
+    echo "Log in to the dashboard as: $name"
+}
+if { true </dev/tty; } 2>/dev/null; then
+    setup_user
+else
+    echo "No terminal: create a login user with 'sudo adduser <name>'."
+fi

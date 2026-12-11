@@ -7,33 +7,91 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<form id="login">
+<form id="login" class="panel">
+  <div class="logo">TD</div>
   <h1>TuxDeck</h1>
+  <p class="muted">Server control deck</p>
   <input id="user" placeholder="Linux username" autocomplete="username" required>
   <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
   <button>Log in</button>
   <p id="message" role="alert"></p>
 </form>
-<main id="dash" hidden>
-  <header><h1 id="host"></h1><span id="uptime"></span><button id="logout">Log out</button></header>
-  <section class="cards">
-    <div class="card">CPU <b id="cpu"></b><meter id="cpu-m" max="100" high="85"></meter></div>
-    <div class="card">RAM <b id="ram"></b><meter id="ram-m" max="100" high="85"></meter></div>
-    <div class="card">Disk <b id="disk"></b><meter id="disk-m" max="100" high="85"></meter></div>
-  </section>
-  <h2>Services</h2>
-  <input id="filter" placeholder="Filter services">
-  <div class="scroll"><table><tbody id="services"></tbody></table></div>
-  <h2>Ports in use</h2>
-  <input id="port" type="number" min="1" max="65535" placeholder="Check a port number">
-  <p id="port-result" role="status"></p>
-  <div class="scroll"><table>
-    <thead><tr><th>Port</th><th>Protocol</th><th>Listening on</th><th>Reachable from</th></tr></thead>
-    <tbody id="ports"></tbody>
-  </table></div>
-  <h2>Recent warnings and errors</h2>
-  <pre id="logs" class="scroll"></pre>
-</main>
+
+<div id="dash" hidden>
+  <nav>
+    <div class="logo">TD</div>
+    <button data-view="overview" class="on">Overview</button>
+    <button data-view="services">Services</button>
+    <button data-view="ports">Ports</button>
+    <button data-view="logs">Logs</button>
+    <button id="logout">Log out</button>
+  </nav>
+
+  <main>
+    <header>
+      <div><h1 id="host"></h1><span id="uptime" class="muted"></span></div>
+      <span id="health" class="pill"></span>
+    </header>
+
+    <section id="view-overview" class="view overview">
+      <div class="column">
+        <div class="panel gauges">
+          <div class="gauge" id="g-cpu"><b id="cpu"></b><span>CPU</span></div>
+          <div class="gauge" id="g-ram"><b id="ram"></b><span>RAM</span></div>
+          <div class="gauge" id="g-disk"><b id="disk"></b><span>Disk</span></div>
+        </div>
+        <div class="panel">
+          <h2>Last 2 minutes</h2>
+          <canvas id="chart" height="150" aria-label="CPU and RAM history"></canvas>
+          <p class="legend"><i class="c-cpu"></i>CPU <i class="c-ram"></i>RAM</p>
+        </div>
+      </div>
+
+      <div class="stage">
+        <canvas id="rack" aria-label="3D view of the server; the same figures are listed in the panels"></canvas>
+        <p class="muted">Drag to rotate</p>
+      </div>
+
+      <div class="column">
+        <div class="panel tiles">
+          <div><b id="n-active">-</b><span>Active services</span></div>
+          <div><b id="n-failed">-</b><span>Failed services</span></div>
+          <div><b id="n-ports">-</b><span>Listening ports</span></div>
+          <div><b id="n-open">-</b><span>On the network</span></div>
+        </div>
+        <div class="panel">
+          <h2>Needs attention</h2>
+          <ul id="alerts"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-services" class="view panel" hidden>
+      <h2>Services</h2>
+      <input id="filter" placeholder="Filter services">
+      <div class="scroll"><table>
+        <thead><tr><th>Name</th><th>Status</th><th>State</th></tr></thead>
+        <tbody id="services"></tbody>
+      </table></div>
+    </section>
+
+    <section id="view-ports" class="view panel" hidden>
+      <h2>Ports in use</h2>
+      <input id="port" type="number" min="1" max="65535" placeholder="Check a port number">
+      <p id="port-result" role="status"></p>
+      <div class="scroll"><table>
+        <thead><tr><th>Port</th><th>Protocol</th><th>Listening on</th><th>Reachable from</th></tr></thead>
+        <tbody id="ports"></tbody>
+      </table></div>
+    </section>
+
+    <section id="view-logs" class="view panel" hidden>
+      <h2>Recent warnings and errors</h2>
+      <pre id="logs" class="scroll"></pre>
+    </section>
+  </main>
+</div>
+<script src="/static/rack.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

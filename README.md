@@ -3,10 +3,13 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** early version (0.3.0), read-only. The PAM login is new and has not had a security review.
+> **Status:** early version (0.5.0), read-only. The PAM login is new and has not had a security review.
 
 ## Features
 
+- Dark control-room interface with a rotatable, detailed 3D server rack: fans, memory modules, drive bays, service lights,
+  network jacks and a log screen, all driven by live data
+- Usage gauges, a 2-minute CPU/RAM graph and a "needs attention" list
 - Log in with a Linux username and password (checked by PAM, as Cockpit does)
 - Live CPU, RAM and disk usage, plus uptime
 - systemd service list with a filter; failed services are listed first
@@ -40,8 +43,11 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.3.0_all.deb
+sudo apt install ./tuxdeck_0.5.0_all.deb
 ```
+
+The install script finishes by asking for a dashboard username and password (the typing is
+hidden). With the `.deb` package, create a user yourself: `sudo adduser deck`.
 
 ## Usage
 
@@ -103,7 +109,7 @@ bridge.py (runs as you) -> /proc, systemctl, journalctl, ss
 | `app/session.py` | PAM login helper |
 | `pam/` | PAM settings for Debian and RHEL |
 | `app/bridge.py` | Collects system information |
-| `static/` | Web page |
+| `static/` | Web page (`rack.js` draws the 3D view) |
 | `install.sh`, `uninstall.sh` | Script-based setup and removal |
 | `tuxdeck*.service`, `tuxdeck-session.socket` | systemd units |
 | `packaging/build-deb.sh` | Builds the `.deb` package |
