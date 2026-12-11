@@ -1,9 +1,13 @@
 # TuxDeck
 
+<p align="center">
+  <img src="static/logo-full.svg" alt="TuxDeck logo" width="420">
+</p>
+
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** early version (0.5.0), read-only. The PAM login is new and has not had a security review.
+> **Status:** early version (0.5.1), read-only. The PAM login is new and has not had a security review.
 
 ## Features
 
@@ -43,7 +47,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.5.0_all.deb
+sudo apt install ./tuxdeck_0.5.1_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is

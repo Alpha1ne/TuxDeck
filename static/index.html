@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TuxDeck</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <form id="login" class="panel">
-  <div class="logo">TD</div>
+  <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="42" height="42">
   <h1>TuxDeck</h1>
   <p class="muted">Server control deck</p>
   <input id="user" placeholder="Linux username" autocomplete="username" required>
@@ -19,7 +20,7 @@
 
 <div id="dash" hidden>
   <nav>
-    <div class="logo">TD</div>
+    <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="42" height="42">
     <button data-view="overview" class="on">Overview</button>
     <button data-view="services">Services</button>
     <button data-view="ports">Ports</button>
