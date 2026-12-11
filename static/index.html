@@ -9,7 +9,7 @@
 </head>
 <body>
 <form id="login" class="panel">
-  <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="42" height="42">
+  <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="84" height="84">
   <h1>TuxDeck</h1>
   <p class="muted">Server control deck</p>
   <input id="user" placeholder="Linux username" autocomplete="username" required>
@@ -20,61 +20,112 @@
 
 <div id="dash" hidden>
   <nav>
-    <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="42" height="42">
-    <button data-view="overview" class="on">Overview</button>
-    <button data-view="services">Services</button>
-    <button data-view="security">Security</button>
-    <button data-view="ports">Ports</button>
-    <button data-view="logs">Logs</button>
-    <button id="logout">Log out</button>
+    <div class="brand"><img class="logo" src="/static/logo.svg" alt="" width="40" height="40"><b>TuxDeck</b></div>
+    <button data-view="overview" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg>Overview</button>
+    <button data-view="services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg>Services<em id="badge-services"></em></button>
+    <button data-view="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg>Security<em id="badge-security"></em></button>
+    <button data-view="ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg>Ports</button>
+    <button data-view="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 11h8M8 15h8"/></svg>Logs</button>
+    <button id="logout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/></svg>Log out</button>
   </nav>
 
   <main>
     <header>
-      <div><h1 id="host"></h1><span id="uptime" class="muted"></span></div>
-      <span id="health" class="pill"></span>
+      <div><h1 id="host"></h1><span id="subtitle" class="muted"></span></div>
+      <div class="status">
+        <span class="live"><i></i>Live <span id="updated" class="muted"></span></span>
+        <span id="health" class="pill"></span>
+      </div>
     </header>
 
-    <section id="view-overview" class="view overview">
-      <div class="column">
-        <div class="panel gauges">
-          <div class="gauge" id="g-cpu"><b id="cpu"></b><span>CPU</span></div>
-          <div class="gauge" id="g-ram"><b id="ram"></b><span>RAM</span></div>
-          <div class="gauge" id="g-disk"><b id="disk"></b><span>Disk</span></div>
+    <section id="view-overview" class="view">
+      <div class="kpis">
+        <article class="panel kpi"><span>CPU</span><b id="k-cpu">-</b><small id="k-cpu-sub"></small><canvas id="sp-cpu"></canvas></article>
+        <article class="panel kpi"><span>Memory</span><b id="k-ram">-</b><small id="k-ram-sub"></small><canvas id="sp-ram"></canvas></article>
+        <article class="panel kpi"><span>Disk</span><b id="k-disk">-</b><small id="k-disk-sub"></small><div class="bar"><i id="disk-bar"></i></div></article>
+        <article class="panel kpi"><span>Network in</span><b id="k-in">-</b><small>received per second</small><canvas id="sp-in"></canvas></article>
+        <article class="panel kpi"><span>Network out</span><b id="k-out">-</b><small>sent per second</small><canvas id="sp-out"></canvas></article>
+        <article class="panel kpi"><span>Load average</span><b id="k-load">-</b><small id="k-load-sub"></small><canvas id="sp-load"></canvas></article>
+      </div>
+
+      <div class="middle">
+        <div class="column">
+          <div class="panel"><h2>System</h2><dl id="system"></dl></div>
+          <div class="panel grow"><h2>Resource towers</h2><canvas id="towers" aria-label="3D bars for each CPU core, memory, swap and disk"></canvas></div>
         </div>
-        <div class="panel">
-          <h2>Last 2 minutes</h2>
-          <canvas id="chart" height="150" aria-label="CPU and RAM history"></canvas>
-          <p class="legend"><i class="c-cpu"></i>CPU <i class="c-ram"></i>RAM</p>
+
+        <div class="panel stage">
+          <div class="stage-head"><h2>Server rack</h2><button id="reset-view" type="button">Reset view</button></div>
+          <canvas id="rack" aria-label="3D view of the server; the same figures are listed in the panels"></canvas>
+          <p class="muted">Drag to rotate</p>
+        </div>
+
+        <div class="column">
+          <div class="panel">
+            <h2>Service health</h2>
+            <div class="health">
+              <div class="donut" id="donut"><b id="n-active">-</b><span>active</span></div>
+              <ul class="legend-list">
+                <li><i class="c-run"></i>Running<b id="n-running">-</b></li>
+                <li><i class="c-exit"></i>Completed<b id="n-exited">-</b></li>
+                <li><i class="c-off"></i>Inactive<b id="n-inactive">-</b></li>
+                <li><i class="c-bad"></i>Failed<b id="n-failed">-</b></li>
+              </ul>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Security, last 24 hours</h2>
+            <div class="tiles">
+              <div><b id="o-failed">-</b><span>Failed SSH</span></div>
+              <div><b id="o-success">-</b><span>SSH logins</span></div>
+              <div><b id="o-ports">-</b><span>Network ports</span></div>
+              <div><b id="o-sessions">-</b><span>Open sessions</span></div>
+            </div>
+          </div>
+          <div class="panel grow"><h2>Needs attention</h2><ul id="alerts" class="alerts"></ul></div>
         </div>
       </div>
 
-      <div class="stage">
-        <canvas id="rack" aria-label="3D view of the server; the same figures are listed in the panels"></canvas>
-        <p class="muted">Drag to rotate</p>
-      </div>
-
-      <div class="column">
-        <div class="panel tiles">
-          <div><b id="n-active">-</b><span>Active services</span></div>
-          <div><b id="n-failed">-</b><span>Failed services</span></div>
-          <div><b id="n-ports">-</b><span>Listening ports</span></div>
-          <div><b id="n-open">-</b><span>On the network</span></div>
+      <div class="bottom">
+        <div class="panel">
+          <h2>Network traffic <span class="legend"><i class="c-in"></i>In <i class="c-out"></i>Out</span></h2>
+          <canvas id="net-chart"></canvas>
         </div>
         <div class="panel">
-          <h2>Needs attention</h2>
-          <ul id="alerts"></ul>
+          <h2>Busiest processes</h2>
+          <table class="compact"><thead><tr><th>Process</th><th>User</th><th>CPU</th><th>Memory</th></tr></thead><tbody id="processes"></tbody></table>
+        </div>
+        <div class="panel">
+          <h2>CPU and memory <span class="legend"><i class="c-cpu"></i>CPU <i class="c-ram"></i>RAM</span></h2>
+          <canvas id="chart" aria-label="CPU and RAM history"></canvas>
         </div>
       </div>
     </section>
 
-    <section id="view-services" class="view panel" hidden>
-      <h2>Services</h2>
-      <input id="filter" placeholder="Filter services">
-      <div class="scroll"><table>
-        <thead><tr><th>Name</th><th>Status</th><th>State</th></tr></thead>
-        <tbody id="services"></tbody>
-      </table></div>
+    <section id="view-services" class="view" hidden>
+      <div class="panel tiles five">
+        <div><b id="t-total">-</b><span>Total services</span></div>
+        <div><b id="t-running">-</b><span>Running</span></div>
+        <div><b id="t-exited">-</b><span>Completed</span></div>
+        <div><b id="t-inactive">-</b><span>Inactive</span></div>
+        <div><b id="t-failed">-</b><span>Failed</span></div>
+      </div>
+      <div class="panel">
+        <div class="toolbar">
+          <input id="filter" placeholder="Search services">
+          <div class="chips" id="chips">
+            <button type="button" data-state="" class="on">All</button>
+            <button type="button" data-state="running">Running</button>
+            <button type="button" data-state="exited">Completed</button>
+            <button type="button" data-state="inactive">Inactive</button>
+            <button type="button" data-state="failed">Failed</button>
+          </div>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Name</th><th>Description</th><th>Status</th></tr></thead>
+          <tbody id="services"></tbody>
+        </table></div>
+      </div>
     </section>
 
     <section id="view-security" class="view" hidden>
@@ -85,6 +136,7 @@
         <div><b id="s-sessions">-</b><span>Sessions open now</span></div>
       </div>
       <p id="s-note" role="status"></p>
+      <div class="panel"><h2>Failed attempts per hour</h2><canvas id="hours" aria-label="Failed SSH attempts for each of the last 24 hours"></canvas></div>
       <div class="panel">
         <h2>Failed attempts by source</h2>
         <div class="scroll"><table>
@@ -92,41 +144,59 @@
           <tbody id="s-attackers"></tbody>
         </table></div>
       </div>
-      <div class="panel">
-        <h2>Recent successful SSH logins</h2>
-        <div class="scroll"><table>
-          <thead><tr><th>Time</th><th>User</th><th>Address</th><th>Method</th></tr></thead>
-          <tbody id="s-logins"></tbody>
-        </table></div>
-      </div>
-      <div class="panel">
-        <h2>Logged in now</h2>
-        <div class="scroll"><table>
-          <thead><tr><th>User</th><th>From</th><th>Terminal</th></tr></thead>
-          <tbody id="s-who"></tbody>
-        </table></div>
+      <div class="two">
+        <div class="panel">
+          <h2>Recent successful SSH logins</h2>
+          <div class="scroll"><table>
+            <thead><tr><th>Time</th><th>User</th><th>Address</th><th>Method</th></tr></thead>
+            <tbody id="s-logins"></tbody>
+          </table></div>
+        </div>
+        <div class="panel">
+          <h2>Logged in now</h2>
+          <div class="scroll"><table>
+            <thead><tr><th>User</th><th>From</th><th>Terminal</th></tr></thead>
+            <tbody id="s-who"></tbody>
+          </table></div>
+        </div>
       </div>
       <p class="muted">MITRE ATT&amp;CK: T1110 Brute Force (5 or more failures from one address),
         T1078 Valid Accounts (a successful login after that). These are indicators to investigate, not proof.</p>
     </section>
 
-    <section id="view-ports" class="view panel" hidden>
-      <h2>Ports in use</h2>
-      <input id="port" type="number" min="1" max="65535" placeholder="Check a port number">
-      <p id="port-result" role="status"></p>
-      <div class="scroll"><table>
-        <thead><tr><th>Port</th><th>Protocol</th><th>Listening on</th><th>Reachable from</th></tr></thead>
-        <tbody id="ports"></tbody>
-      </table></div>
+    <section id="view-ports" class="view" hidden>
+      <div class="panel tiles four">
+        <div><b id="p-total">-</b><span>Listening ports</span></div>
+        <div><b id="p-network">-</b><span>Listening on the network</span></div>
+        <div><b id="p-local">-</b><span>This server only</span></div>
+        <div><b id="p-split">-</b><span>TCP / UDP</span></div>
+      </div>
+      <div class="panel"><h2>Port map</h2><div id="port-map" class="port-map"></div></div>
+      <div class="panel">
+        <div class="toolbar">
+          <input id="port" type="number" min="1" max="65535" placeholder="Check a port number">
+          <p id="port-result" role="status"></p>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Port</th><th>Protocol</th><th>Usual service</th><th>Listening on</th><th>Scope</th></tr></thead>
+          <tbody id="ports"></tbody>
+        </table></div>
+        <p class="muted">"Network" means other machines may reach it. Your firewall or cloud security group still decides.</p>
+      </div>
     </section>
 
-    <section id="view-logs" class="view panel" hidden>
-      <h2>Recent warnings and errors</h2>
-      <pre id="logs" class="scroll"></pre>
+    <section id="view-logs" class="view" hidden>
+      <div class="panel">
+        <div class="toolbar"><input id="log-filter" placeholder="Search warnings and errors"><span id="log-count" class="muted"></span></div>
+        <div id="logs" class="scroll logs"></div>
+      </div>
     </section>
+
+    <footer class="muted">TuxDeck 0.7.0 · read-only dashboard</footer>
   </main>
 </div>
 <script src="/static/rack.js"></script>
+<script src="/static/viz.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

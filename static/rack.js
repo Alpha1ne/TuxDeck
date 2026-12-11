@@ -8,7 +8,8 @@ const Rack = (() => {
   const units = ["CPU", "MEMORY", "DISK", "SERVICES", "NETWORK", "LOGS"]
     .map((name) => ({ name, value: "-", load: 0, color: BLUE, items: [] }));
   const W2 = 122, D2 = 82, HEIGHT = 52, STEP = 58, TILT = 0.34;
-  let turn = -0.52, drag = null, W = 0, H = 0, scale = 1, angle = turn, spin = 0, last = 0;
+  const HOME = -0.52;
+  let released = 0, turn = HOME, drag = null, W = 0, H = 0, scale = 1, angle = turn, spin = 0, last = 0;
 
   function project(x, y, z, a = angle) {
     const rx = x * Math.cos(a) - z * Math.sin(a);
@@ -271,7 +272,9 @@ const Rack = (() => {
     }
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, W, H);
-    scale = Math.min(W / 550, H / 590);
+    scale = Math.min(W / 520, H / 560);
+    // After a few seconds, glide back so the front panels face the viewer again.
+    if (!drag && time - released > 5000) turn += (HOME - turn) * 0.05;
     angle = turn + (drag || still ? 0 : Math.sin(time / 3200) * 0.09);
     if (!still) spin += elapsed * (0.003 + units[0].load * 0.00012); // fans follow CPU load
     const clock = still ? 0 : time;
@@ -297,10 +300,11 @@ const Rack = (() => {
 
   canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, turn }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener("pointermove", (e) => {
-    if (drag) turn = Math.max(-1.2, Math.min(1.2, drag.turn - (e.clientX - drag.x) / 160));
+    if (drag) turn = Math.max(-0.85, Math.min(0.85, drag.turn - (e.clientX - drag.x) / 160));
   });
-  canvas.addEventListener("pointerup", () => { drag = null; });
-  canvas.addEventListener("pointercancel", () => { drag = null; });
+  canvas.addEventListener("pointerup", () => { drag = null; released = performance.now(); });
+  canvas.addEventListener("pointercancel", () => { drag = null; released = performance.now(); });
+  document.getElementById("reset-view").addEventListener("click", () => { turn = HOME; });
   requestAnimationFrame(draw);
 
   return { set(index, values) { Object.assign(units[index], values); } };

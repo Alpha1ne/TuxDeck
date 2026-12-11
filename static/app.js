@@ -1,35 +1,89 @@
 const $ = (id) => document.getElementById(id);
-let socket, services = [], ports = null, logLines = 0, recent = [], security = null;
-const history = { cpu: [], ram: [] };
-const BLUE = "#35c8ff", AMBER = "#ffb84d", RED = "#ff5d6c";
+const BLUE = "#35c8ff", VIOLET = "#a98bff", GREEN = "#4ee6a8", AMBER = "#ffb84d", RED = "#ff5d6c";
 const level = (v) => (v >= 90 ? RED : v >= 75 ? AMBER : BLUE);
+const USUAL = { 22: "SSH", 25: "SMTP", 53: "DNS", 67: "DHCP server", 68: "DHCP client", 80: "HTTP",
+  123: "NTP", 323: "Chrony (time)", 443: "HTTPS", 3306: "MySQL", 5432: "PostgreSQL", 6010: "SSH X11 forwarding",
+  6379: "Redis", 8080: "HTTP alternate", 8443: "HTTPS alternate", 9090: "Cockpit / Prometheus",
+  9443: "TuxDeck", 27017: "MongoDB" };
 
-function showServices() {
-  const wanted = $("filter").value.toLowerCase();
-  $("services").replaceChildren(...services
-    .filter((s) => s.name.toLowerCase().includes(wanted))
-    .map((s) => {
-      const row = document.createElement("tr");
-      for (const text of [s.name, s.active, s.state]) {
-        const cell = document.createElement("td");
-        cell.textContent = text;
-        row.append(cell);
-      }
-      row.className = s.active;
-      return row;
-    }));
+let socket, data = {}, services = [], ports = null, security = null, logs = [], serviceState = "";
+const history = { cpu: [], ram: [], in: [], out: [], load: [] };
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
 }
 
-function showPorts() {
-  $("ports").replaceChildren(...(ports || []).map((p) => {
-    const row = document.createElement("tr");
-    for (const text of [p.port, p.protocol.toUpperCase(), p.addresses.join(", "), p.scope]) {
-      const cell = document.createElement("td");
-      cell.textContent = text;
+// rows: arrays of strings or DOM nodes.
+function fillTable(id, rows, empty) {
+  const list = rows.length ? rows : [[element("span", empty, "muted")]];
+  $(id).replaceChildren(...list.map((cells) => {
+    const row = element("tr");
+    for (const value of cells) {
+      const cell = element("td");
+      cell.append(value instanceof Node ? value : String(value));
       row.append(cell);
     }
     return row;
   }));
+}
+
+const badge = (text, kind) => element("span", text, `badge ${kind}`);
+const set = (id, text) => { $(id).textContent = text; };
+
+function bytes(n) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(n >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+const when = (seconds) => new Date(seconds * 1000).toLocaleString();
+const kindOf = (s) => (s.active === "failed" ? "failed" : s.state === "running" ? "running"
+  : s.active === "active" ? "exited" : "inactive");
+
+function showServices() {
+  const wanted = $("filter").value.toLowerCase();
+  const count = { running: 0, exited: 0, inactive: 0, failed: 0 };
+  services.forEach((s) => { count[kindOf(s)]++; });
+  for (const key of Object.keys(count)) set(`t-${key}`, count[key]);
+  for (const key of Object.keys(count)) set(`n-${key}`, count[key]);
+  set("t-total", services.length);
+  set("n-active", count.running + count.exited);
+  set("badge-services", count.failed || "");
+
+  const total = services.length || 1;
+  const a = 100 * count.running / total, b = a + 100 * count.exited / total, c = b + 100 * count.inactive / total;
+  $("donut").style.background = `conic-gradient(${GREEN} ${a}%, ${BLUE} 0 ${b}%, #3a4d6b 0 ${c}%, ${RED} 0)`;
+
+  const shown = services.filter((s) => (!serviceState || kindOf(s) === serviceState)
+    && `${s.name} ${s.description || ""}`.toLowerCase().includes(wanted));
+  const label = { running: "Running", exited: "Completed", inactive: "Inactive", failed: "Failed" };
+  fillTable("services", shown.map((s) => [element("b", s.name.replace(/\.service$/, "")),
+    s.description || "", badge(label[kindOf(s)], kindOf(s))]), "No matching services");
+}
+
+function showPorts() {
+  const list = ports || [];
+  const network = list.filter((p) => p.scope === "network");
+  set("p-total", ports ? list.length : "-");
+  set("p-network", ports ? network.length : "-");
+  set("p-local", ports ? list.length - network.length : "-");
+  const tcp = list.filter((p) => p.protocol === "tcp").length;
+  set("p-split", ports ? `${tcp} / ${list.length - tcp}` : "-");
+  set("o-ports", ports ? network.length : "-");
+
+  $("port-map").replaceChildren(...list.map((p) => {
+    const tile = element("div", undefined, p.scope === "network" ? "jack open" : "jack");
+    tile.append(element("b", p.port), element("span", USUAL[p.port] || "Unknown"),
+      element("small", p.protocol.toUpperCase()));
+    return tile;
+  }));
+  fillTable("ports", list.map((p) => [element("b", p.port), p.protocol.toUpperCase(), USUAL[p.port] || "-",
+    p.addresses.join(", "), p.scope === "network" ? badge("Network", "exited") : badge("This server only", "inactive")]),
+    ports ? "Nothing is listening" : "Port information is not available");
   checkPort();
 }
 
@@ -48,134 +102,151 @@ function checkPort() {
       : `Port ${number} is available: nothing is listening on it.`;
     if (!used.length && number < 1024) result += " Ports below 1024 usually need admin rights.";
   }
-  $("port-result").textContent = result;
+  set("port-result", result);
 }
 
-function drawChart() {
-  const canvas = $("chart"), g = canvas.getContext("2d");
-  const ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-  if (!w) return;
-  canvas.width = w * ratio; canvas.height = h * ratio;
-  g.scale(ratio, ratio);
-  g.strokeStyle = "rgba(140,180,230,0.15)";
-  for (let i = 0; i <= 4; i++) {
-    const y = 2 + (h - 4) * i / 4;
-    g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
-  }
-  for (const [name, color] of [["cpu", BLUE], ["ram", "#a98bff"]]) {
-    g.beginPath();
-    history[name].forEach((v, i) => {
-      const x = w * (i + 60 - history[name].length) / 59, y = h - 2 - (h - 4) * v / 100;
-      if (i) g.lineTo(x, y); else g.moveTo(x, y);
-    });
-    g.strokeStyle = color; g.lineWidth = 2; g.stroke();
-  }
+function hourly() {
+  const ssh = security && security.ssh;
+  const now = Math.floor(Date.now() / 3600000);
+  const found = new Map((ssh && ssh.hours) || []);
+  Viz.bars($("hours"), Array.from({ length: 24 }, (_, i) => found.get(now - 23 + i) || 0), RED);
 }
-
-function fillTable(id, rows, empty) {
-  const list = rows.length ? rows : [{ cells: [empty] }];
-  $(id).replaceChildren(...list.map(({ cells, bad }) => {
-    const row = document.createElement("tr");
-    for (const text of cells) {
-      const cell = document.createElement("td");
-      cell.textContent = text;
-      row.append(cell);
-    }
-    if (bad) row.className = "failed";
-    return row;
-  }));
-}
-
-const when = (seconds) => new Date(seconds * 1000).toLocaleString();
 
 function showSecurity() {
   const ssh = security.ssh;
-  $("s-failed").textContent = ssh ? ssh.failed : "-";
-  $("s-sources").textContent = ssh ? ssh.source_count : "-";
-  $("s-success").textContent = ssh ? ssh.success_count : "-";
-  $("s-sessions").textContent = security.sessions.length;
-  $("s-failed").className = ssh && ssh.brute_count ? "bad" : "";
-  $("s-note").textContent = ssh ? "" :
-    "This user cannot read SSH logs. Add it to the systemd-journal group, then log in again.";
-  fillTable("s-attackers", (ssh ? ssh.sources : []).map((s) => ({
-    cells: [s.ip, s.attempts, s.users.join(", "), when(s.last),
-      s.then_success ? "Login succeeded after failures (T1078)" : s.brute ? "Brute force (T1110)" : "Low"],
-    bad: s.brute,
-  })), ssh ? "No failed attempts" : "Not available");
-  fillTable("s-logins", (ssh ? ssh.successes : []).map((s) => ({ cells: [when(s.time), s.user, s.ip, s.method] })),
+  for (const [id, value] of [["s-failed", ssh && ssh.failed], ["o-failed", ssh && ssh.failed],
+    ["s-sources", ssh && ssh.source_count], ["s-success", ssh && ssh.success_count],
+    ["o-success", ssh && ssh.success_count], ["s-sessions", security.sessions.length],
+    ["o-sessions", security.sessions.length]]) set(id, ssh || id.endsWith("sessions") ? value : "-");
+  $("s-failed").className = $("o-failed").className = ssh && ssh.brute_count ? "bad" : "";
+  set("badge-security", (ssh && ssh.brute_count) || "");
+  set("s-note", ssh ? "" : "This user cannot read SSH logs. Add it to the systemd-journal group, then log in again.");
+  fillTable("s-attackers", (ssh ? ssh.sources : []).map((s) => [element("b", s.ip), s.attempts, s.users.join(", "),
+    when(s.last), s.then_success ? badge("Login succeeded after failures (T1078)", "failed")
+      : s.brute ? badge("Brute force (T1110)", "failed") : badge("Low", "inactive")]),
+    ssh ? "No failed attempts in the last 24 hours" : "Not available");
+  fillTable("s-logins", (ssh ? ssh.successes : []).map((s) => [when(s.time), s.user, s.ip, s.method]),
     ssh ? "No logins in the last 24 hours" : "Not available");
-  fillTable("s-who", security.sessions.map((s) => ({ cells: [s.user, s.from, s.tty] })), "No open sessions");
+  fillTable("s-who", security.sessions.map((s) => [s.user, s.from, s.tty]), "No open sessions");
+  hourly();
 }
 
-function summarise(data) {
+function showLogs() {
+  const wanted = $("log-filter").value.toLowerCase();
+  const shown = logs.filter((line) => line.toLowerCase().includes(wanted)).reverse();
+  set("log-count", `${shown.length} of ${logs.length} entries, newest first`);
+  $("logs").replaceChildren(...(shown.length ? shown : ["No matching warnings or errors"]).map((line) =>
+    element("div", line, /error|fail|denied|critical/i.test(line) ? "line error" : "line")));
+}
+
+function showSystem(info) {
+  const rows = [["OS", info.os], ["Kernel", info.kernel], ["Architecture", info.arch],
+    ["Processor", info.cpu_model || "-"], ["Private IP", info.address || "-"]];
+  $("system").replaceChildren(...rows.flatMap(([k, v]) => [element("dt", k), element("dd", v)]));
+}
+
+function drawCharts() {
+  Viz.lines($("sp-cpu"), [{ values: history.cpu, color: BLUE }], { max: 100 });
+  Viz.lines($("sp-ram"), [{ values: history.ram, color: VIOLET }], { max: 100 });
+  Viz.lines($("sp-in"), [{ values: history.in, color: GREEN }]);
+  Viz.lines($("sp-out"), [{ values: history.out, color: AMBER }]);
+  Viz.lines($("sp-load"), [{ values: history.load, color: BLUE }]);
+  Viz.lines($("net-chart"), [{ values: history.in, color: GREEN }, { values: history.out, color: AMBER }], { grid: true });
+  Viz.lines($("chart"), [{ values: history.cpu, color: BLUE }, { values: history.ram, color: VIOLET }], { max: 100, grid: true });
+  if (security) hourly();
+}
+
+function summarise() {
   const failed = services.filter((s) => s.active === "failed");
   const active = services.filter((s) => s.active === "active").length;
-  const open = (ports || []).filter((p) => p.scope === "network").length;
-  $("n-active").textContent = services.length ? active : "-";
-  $("n-failed").textContent = services.length ? failed.length : "-";
-  $("n-ports").textContent = ports ? ports.length : "-";
-  $("n-open").textContent = ports ? open : "-";
-  $("n-failed").className = failed.length ? "bad" : "";
-
   const alerts = failed.map((s) => `${s.name} has failed`);
   const ssh = security && security.ssh;
   if (ssh && ssh.compromise_count) alerts.unshift("SSH login succeeded after repeated failures");
   if (ssh && ssh.brute_count) alerts.push(`Brute-force pattern from ${ssh.brute_count} address(es)`);
-  for (const [key, label] of [["cpu", "CPU"], ["ram", "RAM"], ["disk", "Disk"]]) {
+  for (const [key, label] of [["cpu", "CPU"], ["ram", "Memory"], ["disk", "Disk"]]) {
     if (data[`${key}_percent`] >= 90) alerts.push(`${label} usage is very high`);
   }
-  $("alerts").replaceChildren(...(alerts.length ? alerts : ["Nothing flagged"]).slice(0, 6).map((text) => {
-    const item = document.createElement("li");
-    item.textContent = text;
-    item.className = alerts.length ? "bad" : "good";
-    return item;
-  }));
-  $("health").textContent = alerts.length ? `${alerts.length} to check` : "Operational";
+  const items = alerts.slice(0, 6).map((text) => element("li", text, "bad"));
+  if (!items.length) {
+    items.push(element("li", "No failed services", "good"), element("li", "CPU, memory and disk below 90%", "good"));
+    if (ssh) items.push(element("li", "No SSH brute-force pattern", "good"));
+  }
+  $("alerts").replaceChildren(...items);
+  set("health", alerts.length ? `${alerts.length} to check` : "Operational");
   $("health").className = alerts.length ? "pill bad" : "pill good";
 
   Rack.set(3, { value: !services.length ? "-" : failed.length ? `${failed.length} failed` : `${active} up`,
     items: services.map((s) => s.active), color: failed.length ? RED : BLUE });
   Rack.set(4, { value: ports ? `${ports.length} ports` : "-",
     items: [...new Set((ports || []).map((p) => p.port))] });
-  Rack.set(5, { value: `${logLines} ${logLines === 1 ? "entry" : "entries"}`, items: recent, color: logLines ? AMBER : BLUE });
+  const recent = logs.slice(-4).map((line) => line.replace(/^\S+ +\S+ +\S+ +\S+ +/, ""));
+  Rack.set(5, { value: `${logs.length} ${logs.length === 1 ? "entry" : "entries"}`, items: recent,
+    color: logs.length ? AMBER : BLUE });
 }
 
-function update(data) {
+function update(next) {
+  data = next;
   $("login").hidden = true;
   $("dash").hidden = false;
-  $("host").textContent = data.host;
+  set("host", data.host);
   const s = data.uptime_seconds;
-  $("uptime").textContent = `Up ${Math.floor(s / 86400)}d ${Math.floor(s / 3600) % 24}h ${Math.floor(s / 60) % 60}m`;
+  set("subtitle", `Up ${Math.floor(s / 86400)}d ${Math.floor(s / 3600) % 24}h ${Math.floor(s / 60) % 60}m`);
+  set("updated", new Date().toLocaleTimeString());
+
+  const cores = data.cores || [];
+  set("k-cpu", `${Math.round(data.cpu_percent)}%`);
+  set("k-cpu-sub", `${cores.length} ${cores.length === 1 ? "core" : "cores"}`);
+  set("k-ram", `${Math.round(data.ram_percent)}%`);
+  set("k-ram-sub", `${bytes(data.ram_used)} of ${bytes(data.ram_total)}`);
+  set("k-disk", `${Math.round(data.disk_percent)}%`);
+  set("k-disk-sub", `${bytes(data.disk_used)} of ${bytes(data.disk_total)}`);
+  $("disk-bar").style.width = `${data.disk_percent}%`;
+  $("disk-bar").style.background = level(data.disk_percent);
+  set("k-in", bytes(data.net_in));
+  set("k-out", bytes(data.net_out));
+  set("k-load", data.load[0].toFixed(2));
+  set("k-load-sub", `5 min ${data.load[1]} · 15 min ${data.load[2]}`);
+
+  for (const [key, value] of [["cpu", data.cpu_percent], ["ram", data.ram_percent], ["in", data.net_in],
+    ["out", data.net_out], ["load", data.load[0]]]) {
+    history[key].push(value);
+    if (history[key].length > 60) history[key].shift();
+  }
+
+  const shownCores = cores.slice(0, 8).map((v, i) => ({ label: `Core ${i}`, value: v, hue: 197 }));
+  const swap = data.swap_total ? 100 * data.swap_used / data.swap_total : 0;
+  Viz.setTowers([...shownCores, { label: "RAM", value: data.ram_percent, hue: 258 },
+    { label: "Swap", value: swap, hue: 175 }, { label: "Disk", value: data.disk_percent, hue: 220 }]);
   ["cpu", "ram", "disk"].forEach((name, i) => {
     const value = data[`${name}_percent`];
-    $(name).textContent = Math.round(value) + "%";
-    $(`g-${name}`).style.setProperty("--value", value);
-    $(`g-${name}`).style.setProperty("--color", level(value));
-    Rack.set(i, { value: value + "%", load: value, color: level(value) });
+    Rack.set(i, { value: `${value}%`, load: value, color: level(value) });
   });
-  for (const name of ["cpu", "ram"]) {
-    history[name].push(data[`${name}_percent`]);
-    if (history[name].length > 60) history[name].shift();
+
+  if (data.system) showSystem(data.system);
+  if (data.processes) {
+    fillTable("processes", data.processes.slice(0, 6).map((p) => [element("b", p.name), p.user,
+      `${p.cpu.toFixed(1)}%`, `${p.mem.toFixed(1)}%`]), "No process information");
   }
-  drawChart();
   if (data.services) { services = data.services; showServices(); }
   if (data.ports !== undefined) { ports = data.ports; showPorts(); }
   if (data.security) { security = data.security; showSecurity(); }
-  if (data.logs) {
-    $("logs").textContent = data.logs.join("\n");
-    const entries = data.logs.filter((line) => !line.startsWith("--"));
-    logLines = entries.length;
-    // Drop the date and host name so the message fits on the rack screen.
-    recent = entries.slice(-4).map((line) => line.replace(/^\S+ +\S+ +\S+ +\S+ +/, ""));
-  }
-  summarise(data);
+  if (data.logs) { logs = data.logs.filter((line) => !line.startsWith("--")); showLogs(); }
+  drawCharts();
+  summarise();
 }
 
 document.querySelectorAll("nav [data-view]").forEach((button) => {
   button.addEventListener("click", () => {
     document.querySelectorAll("nav [data-view]").forEach((b) => b.classList.toggle("on", b === button));
     document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${button.dataset.view}`; });
-    drawChart();
+    drawCharts();
+  });
+});
+document.querySelectorAll("#chips button").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#chips button").forEach((c) => c.classList.toggle("on", c === chip));
+    serviceState = chip.dataset.state;
+    showServices();
   });
 });
 
@@ -183,24 +254,26 @@ $("login").addEventListener("submit", (event) => {
   event.preventDefault();
   if (socket) socket.close();
   let failed = false;
-  $("message").textContent = "Logging in...";
+  set("message", "Logging in...");
   const ws = socket = new WebSocket(`wss://${location.host}/ws`);
   ws.onopen = () => {
     ws.send(JSON.stringify({ user: $("user").value, password: $("password").value }));
     $("password").value = "";
   };
   ws.onmessage = (message) => {
-    const data = JSON.parse(message.data);
-    if (data.error) { failed = true; $("message").textContent = data.error; return; }
-    update(data);
+    const reading = JSON.parse(message.data);
+    if (reading.error) { failed = true; set("message", reading.error); return; }
+    update(reading);
   };
   ws.onclose = () => {
     if (ws !== socket || failed) return;
     $("dash").hidden = true;
     $("login").hidden = false;
-    $("message").textContent = "Disconnected. Log in again.";
+    set("message", "Disconnected. Log in again.");
   };
 });
 $("filter").addEventListener("input", showServices);
+$("log-filter").addEventListener("input", showLogs);
 $("port").addEventListener("input", checkPort);
 $("logout").addEventListener("click", () => location.reload());
+window.addEventListener("resize", () => { if (!$("dash").hidden) drawCharts(); });

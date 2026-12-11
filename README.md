@@ -7,7 +7,7 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** early version (0.6.0), read-only. The PAM login has not had a security review.
+> **Status:** early version (0.7.0), read-only. The PAM login has not had a security review.
 
 ## Screenshots
 
@@ -21,14 +21,14 @@ Shown with sample data.
 
 - **Security panel:** failed SSH attempts by source address, successful logins and who is logged
   in now, with brute-force flags mapped to MITRE ATT&CK
-- Dark control-room interface with a rotatable, detailed 3D server rack: fans, memory modules, drive bays, service lights,
-  network jacks and a log screen, all driven by live data
-- Usage gauges, a 2-minute CPU/RAM graph and a "needs attention" list
+- Dark control-room interface with a rotatable 3D server rack and 3D resource towers, driven by
+  live data
+- Live cards and graphs for CPU (per core), memory, disk, network traffic and load average
+- System details, busiest processes (command names only), service health and a "needs attention" list
 - Log in with a Linux username and password (checked by PAM, as Cockpit does)
-- Live CPU, RAM and disk usage, plus uptime
-- systemd service list with a filter; failed services are listed first
-- Listening TCP and UDP ports, with a check for whether a port number is free
-- Recent warnings and errors from the journal
+- systemd service list with search, status filters and descriptions; failed services are listed first
+- Listening TCP and UDP ports as a port map and table, with a check for whether a port number is free
+- Recent warnings and errors from the journal, with search
 - HTTPS with a certificate generated on each install
 - No database
 
@@ -57,7 +57,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.5.1_all.deb
+sudo apt install ./tuxdeck_0.7.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -137,7 +137,7 @@ flowchart TD
 | `pam/` | PAM settings for Debian and RHEL |
 | `tests/` | Parser tests: `python3 -m unittest discover tests` |
 | `app/bridge.py` | Collects system information |
-| `static/` | Web page (`rack.js` draws the 3D view) |
+| `static/` | Web page (`rack.js` draws the rack, `viz.js` the charts and towers) |
 | `install.sh`, `uninstall.sh` | Script-based setup and removal |
 | `tuxdeck*.service`, `tuxdeck-session.socket` | systemd units |
 | `packaging/build-deb.sh` | Builds the `.deb` package |

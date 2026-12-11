@@ -8,10 +8,10 @@ CERTS=/etc/tuxdeck
 
 if command -v apt-get >/dev/null; then
     apt-get update
-    apt-get install -y python3 python3-venv openssl iproute2
+    apt-get install -y python3 python3-venv openssl iproute2 procps
     PAM_FILE=debian
 elif command -v dnf >/dev/null; then
-    dnf install -y python3 openssl iproute
+    dnf install -y python3 openssl iproute procps-ng
     PAM_FILE=rhel
 else
     echo "Unsupported distro (needs apt or dnf)."; exit 1
