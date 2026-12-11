@@ -1,0 +1,38 @@
+name: Publish APT repository
+
+# Manual only until Pages and the APT_GPG_KEY secret are set up (see README).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - name: Import signing key
+        env:
+          APT_GPG_KEY: ${{ secrets.APT_GPG_KEY }}
+        run: |
+          [ -n "$APT_GPG_KEY" ] || { echo "Add the APT_GPG_KEY secret first (see README)."; exit 1; }
+          printf '%s\n' "$APT_GPG_KEY" | gpg --batch --import
+      - name: Build repository
+        run: bash packaging/build-apt-repo.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -118,8 +118,32 @@ bridge.py (runs as you) -> /proc, systemctl, journalctl, ss
 | `tuxdeck*.service`, `tuxdeck-session.socket` | systemd units |
 | `packaging/build-deb.sh` | Builds the `.deb` package |
 
+## Publishing an APT repository (maintainer, not live yet)
+
+The `apt-repo` workflow builds, signs and publishes the repository to GitHub Pages. It is
+run by hand from the Actions tab and needs:
+
+1. **Settings > Pages > Source:** GitHub Actions
+2. **Settings > Secrets and variables > Actions:** a secret named `APT_GPG_KEY` holding an
+   ASCII-armored private signing key without a passphrase
+
+Raise `VERSION` in `packaging/build-deb.sh` for every release, or `apt` will not see an update.
+
+Once published, users install with:
+
+```bash
+curl -fsSL https://alpha1ne.github.io/TuxDeck/tuxdeck.gpg | sudo tee /usr/share/keyrings/tuxdeck.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/tuxdeck.gpg] https://alpha1ne.github.io/TuxDeck stable main" | sudo tee /etc/apt/sources.list.d/tuxdeck.list
+sudo apt update
+sudo apt install tuxdeck
+sudo adduser deck                          # login user for the dashboard
+sudo usermod -aG systemd-journal deck      # lets it read system logs
+```
+
+Update later with `sudo apt update && sudo apt upgrade`.
+
 ## Roadmap
 
+- Publish the APT repository
 - Security panel: failed SSH logins, open ports, logged-in users
 - Start, stop and restart for approved services
-- APT repository
