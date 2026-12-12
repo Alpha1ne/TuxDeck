@@ -13,7 +13,10 @@ import signal
 import sys
 from ctypes import CFUNCTYPE, POINTER, byref, c_char_p, c_int, c_void_p
 
-BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bridge.py")
+HERE = os.path.dirname(os.path.abspath(__file__))
+BRIDGE = os.path.join(HERE, "bridge.py")
+TERMINAL = os.path.join(HERE, "terminal.py")
+TERMINAL_OFF = "/etc/tuxdeck/terminal.off"  # create this file to turn the terminal off
 PAM_SERVICE = b"tuxdeck"
 PAM_RHOST, PAM_PROMPT_ECHO_OFF, PAM_DISALLOW_NULL_AUTHTOK = 4, 1, 1
 PAM_CONV_ERR = 19
@@ -80,11 +83,14 @@ def main():
         request = json.loads(sys.stdin.buffer.readline(8192))
         user, password = str(request["user"]), str(request["password"])
         address = str(request.get("address", ""))
+        terminal = request.get("mode") == "terminal"
+        columns = min(max(int(request.get("cols", 80)), 1), 500)
+        rows = min(max(int(request.get("rows", 24)), 1), 200)
         if "\0" in user + password + address:
             raise ValueError
         account = pwd.getpwnam(user)
         accepted = pam_check(account.pw_name, password, address)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         accepted = False
     if not accepted:
         return reply({"error": "Wrong username or password."})
@@ -93,16 +99,29 @@ def main():
     if os.path.basename(account.pw_shell) in ("nologin", "false"):
         return reply({"error": "This account is not allowed to log in."})
 
+    if terminal and os.path.exists(TERMINAL_OFF):
+        return reply({"error": "The terminal is turned off on this server."})
+
     # Drop root for good before running anything else.
     os.initgroups(account.pw_name, account.pw_gid)
     os.setgid(account.pw_gid)
     os.setuid(account.pw_uid)
-    os.chdir("/")
+    environment = {"HOME": account.pw_dir, "USER": account.pw_name, "LANG": "C.UTF-8",
+                   "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    command = ["/usr/bin/python3", "-I", BRIDGE]  # full path: Python finds its libraries from argv[0]
+    if terminal:
+        try:
+            os.chdir(account.pw_dir)
+        except OSError:
+            os.chdir("/")
+        environment.update({"LOGNAME": account.pw_name, "SHELL": account.pw_shell, "TERM": "xterm-256color",
+                            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
+        command = ["/usr/bin/python3", "-I", TERMINAL, str(columns), str(rows)]
+    else:
+        os.chdir("/")
     reply({"ok": True})
     signal.alarm(0)
-    os.execve("/usr/bin/python3", ["python3", "-I", BRIDGE], {
-        "HOME": account.pw_dir, "USER": account.pw_name,
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C.UTF-8"})
+    os.execve("/usr/bin/python3", command, environment)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,25 @@
+[Unit]
+Description=TuxDeck alert check
+ConditionPathExists=/etc/tuxdeck/alerts.conf
+
+[Service]
+Type=oneshot
+User=tuxdeck-alerts
+SupplementaryGroups=systemd-journal
+StateDirectory=tuxdeck-alerts
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/alerts.py
+TimeoutStartSec=120
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+SystemCallArchitectures=native

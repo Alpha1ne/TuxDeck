@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Bridge: prints server health as one JSON line every 2 seconds."""
+import glob
 import grp
 import json
 import os
 import re
+import select
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -88,10 +91,10 @@ def percent(used, total):
     return round(100 * used / total, 1) if total else 0.0
 
 
-def run(command):
+def run(command, timeout=10):
     """Run a fixed read-only command and return its output lines."""
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return []
     return result.stdout.splitlines()
@@ -146,8 +149,10 @@ ACCEPTED = re.compile(r"^Accepted (\S+) for (.*) from (\S+) port (\d+) ssh2(?:: 
 BRUTE_FORCE = 5  # failed attempts from one address in 24 hours
 
 
-def parse_ssh(events):
-    """Summarise (time, message) pairs from sshd. Times are in seconds, oldest first."""
+def parse_ssh(events, bucket=3600):
+    """Summarise (time, message) pairs from sshd. Times are in seconds, oldest first.
+
+    "buckets" counts failed attempts per `bucket` seconds, for the history chart."""
     connections, successes = {}, []
     for when, message in events:
         method, kind = None, None
@@ -193,16 +198,16 @@ def parse_ssh(events):
                 x["ip"] == address and x["time"] >= times[BRUTE_FORCE - 1] for x in successes),
         })
     rows.sort(key=lambda r: (not r["then_success"], -r["attempts"]))
-    hours = {}
+    counts = {}
     for s in sources.values():
         for t in s["times"]:
-            hours[t // 3600] = hours.get(t // 3600, 0) + 1
-    return {"hours": sorted(hours.items()),
+            counts[t // bucket * bucket] = counts.get(t // bucket * bucket, 0) + 1
+    return {"buckets": sorted(counts.items()), "bucket_seconds": bucket,
             "failed": sum(r["attempts"] for r in rows), "source_count": len(rows),
             "brute_count": sum(r["brute"] for r in rows),
             "compromise_count": sum(r["then_success"] for r in rows),
-            "sources": rows[:20], "success_count": len(successes),
-            "successes": successes[-10:][::-1]}
+            "sources": rows[:100], "success_count": len(successes),
+            "successes": successes[-200:][::-1]}
 
 
 def can_read_journal():
@@ -216,22 +221,42 @@ def can_read_journal():
     return os.getuid() == 0
 
 
-def ssh_activity():
-    """Last 24 hours of SSH logins, or None if this user cannot read them."""
+# days -> (chart bar width in seconds, most journal messages to read). Longer ranges read
+# more, but only keep the SSH lines, so memory stays small.
+RANGES = {1: (3600, 20000), 7: (6 * 3600, 100000), 30: (86400, 200000)}
+RELEVANT = ("Failed ", "Invalid user", "Connection closed", "Connection reset", "Disconnected from", "Accepted ")
+
+
+def ssh_activity(days=1):
+    """SSH logins over the last `days` days, or None if this user cannot read them."""
     if not can_read_journal():
         return None
+    bucket, cap = RANGES.get(days, RANGES[1])
     # _UID=0 stops ordinary users from planting fake sshd messages.
-    lines = run(["journalctl", "-q", "--no-pager", "-o", "json", "--since", "24 hours ago",
-                 "-n", "20000", "_UID=0", "_COMM=sshd", "_COMM=sshd-session", "_COMM=sshd-auth"])
-    events = []
-    for line in lines:
-        try:
-            entry = json.loads(line)
-            if isinstance(entry["MESSAGE"], str):
-                events.append((int(entry["__REALTIME_TIMESTAMP"]) // 1000000, entry["MESSAGE"]))
-        except (ValueError, KeyError, TypeError):
-            continue
-    return parse_ssh(events)
+    command = ["journalctl", "-q", "--no-pager", "-o", "json", "--output-fields=MESSAGE",
+               "--since", f"{days} days ago", "-n", str(cap),
+               "_UID=0", "_COMM=sshd", "_COMM=sshd-session", "_COMM=sshd-auth"]
+    events, total = [], 0
+    try:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+            deadline = time.monotonic() + 60
+            for line in process.stdout:
+                total += 1
+                if time.monotonic() > deadline:
+                    process.kill()
+                    break
+                try:
+                    entry = json.loads(line)
+                    message = entry["MESSAGE"]
+                    if isinstance(message, str) and message.startswith(RELEVANT):
+                        events.append((int(entry["__REALTIME_TIMESTAMP"]) // 1000000, message))
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        return None
+    result = parse_ssh(events, bucket)
+    result.update(range_days=days, truncated=total >= cap)
+    return result
 
 
 def sessions():
@@ -248,6 +273,228 @@ def sessions():
             found.append({"user": info.get("Name", "?"), "from": info.get("RemoteHost") or "local",
                           "tty": info.get("TTY", "")})
     return found
+
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def sshd_setting(name, default, main="/etc/ssh/sshd_config"):
+    """The value sshd would use for a setting. Like sshd, the first value wins and Include
+    files are read in place. Returns None if the main file cannot be read."""
+    seen = {}
+
+    def walk(path):
+        text = read_text(path)
+        if text is None:
+            return path != main
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip().replace("=", " ", 1)
+            if not line:
+                continue
+            key, _, value = line.partition(" ")
+            key, value = key.lower(), value.strip()
+            if key == "include":
+                for pattern in value.split():
+                    pattern = pattern if os.path.isabs(pattern) else os.path.join(os.path.dirname(main), pattern)
+                    for found in sorted(glob.glob(pattern)):
+                        if walk(found):
+                            return True
+            elif key == "match":
+                return True  # what follows only applies to some connections
+            else:
+                seen.setdefault(key, value)
+        return False
+
+    if read_text(main) is None:
+        return None
+    walk(main)
+    return seen.get(name.lower(), default).lower()
+
+
+def pending_updates():
+    """(total, security, days since the package list was refreshed), or None."""
+    if shutil.which("apt"):
+        lines = run(["apt", "list", "--upgradable"], timeout=30)
+        packages = [l for l in lines if "/" in l and "upgradable" in l]
+        security = sum("-security" in l.split()[0] for l in packages)
+        try:
+            age = (time.time() - os.stat("/var/lib/apt/periodic/update-success-stamp").st_mtime) / 86400
+        except OSError:
+            age = None
+        return len(packages), security, age
+    if shutil.which("dnf"):
+        lines = run(["dnf", "-C", "-q", "check-update"], timeout=30)
+        return sum(len(l.split()) == 3 and "." in l.split()[0] for l in lines), None, None
+    return None
+
+
+def hygiene():
+    """Read-only security checks that need no special rights. Each check is independent."""
+    checks = []
+
+    def add(key, title, status, detail):
+        checks.append({"id": key, "title": title, "status": status, "detail": detail})
+
+    def attempt(function):
+        try:
+            function()
+        except Exception as error:  # one broken check must not hide the others
+            add(function.__name__, function.__name__.replace("_", " ").capitalize(), "info",
+                f"Could not check ({type(error).__name__}).")
+
+    def root_login():
+        value = sshd_setting("PermitRootLogin", "prohibit-password")
+        if value is None:
+            return add("root_login", "SSH root login", "info", "Could not read the SSH settings.")
+        bad = value == "yes"
+        add("root_login", "SSH root login", "fail" if bad else "pass",
+            "Root can log in with a password. Set PermitRootLogin to no." if bad
+            else f"Root cannot log in with a password (PermitRootLogin {value}).")
+
+    def password_login():
+        value = sshd_setting("PasswordAuthentication", "yes")
+        if value is None:
+            return add("password_login", "SSH password login", "info", "Could not read the SSH settings.")
+        on = value == "yes"
+        add("password_login", "SSH password login", "warn" if on else "pass",
+            "Passwords are accepted, so bots can guess them. Use keys and set PasswordAuthentication no."
+            if on else "Only keys are accepted for SSH.")
+
+    def updates():
+        found = pending_updates()
+        if found is None:
+            return add("updates", "Software updates", "info", "No supported package manager found.")
+        total, security, age = found
+        note = f" (the package list is {int(age)} days old, so this may be low)" if age and age > 7 else ""
+        if security:
+            add("updates", "Software updates", "fail", f"{security} security updates waiting, {total} in all{note}.")
+        elif total:
+            add("updates", "Software updates", "warn", f"{total} updates waiting, none marked security{note}.")
+        else:
+            add("updates", "Software updates", "pass", f"Everything is up to date{note}.")
+
+    def reboot():
+        if os.path.exists("/var/run/reboot-required"):
+            add("reboot", "Restart needed", "warn", "Updates were installed that need a restart.")
+        else:
+            add("reboot", "Restart needed", "pass", "No restart is waiting.")
+
+    def auto_updates():
+        names = ["unattended-upgrades", "dnf-automatic.timer", "dnf-automatic-install.timer"]
+        on = any(run(["systemctl", "is-enabled", n])[:1] == ["enabled"] for n in names)
+        add("auto_updates", "Automatic updates", "pass" if on else "warn",
+            "Updates are installed automatically." if on else "Updates are not installed automatically.")
+
+    def firewall():
+        ufw = run(["systemctl", "is-active", "ufw"])[:1] == ["active"] and \
+            "ENABLED=yes" in (read_text("/etc/ufw/ufw.conf") or "").upper()
+        firewalld = run(["systemctl", "is-active", "firewalld"])[:1] == ["active"]
+        if ufw or firewalld:
+            add("firewall", "Host firewall", "pass", "ufw is on." if ufw else "firewalld is on.")
+        else:
+            add("firewall", "Host firewall", "warn",
+                "No ufw or firewalld found. On a cloud server the provider's firewall may be doing this job.")
+
+    def fail2ban():
+        on = run(["systemctl", "is-active", "fail2ban"])[:1] == ["active"]
+        if not on:
+            return add("fail2ban", "Automatic bans (fail2ban)", "info", "Not running, so attackers are not blocked automatically.")
+        banned = set()
+        if can_read_journal():
+            for line in run(["journalctl", "-q", "--no-pager", "-o", "cat", "-u", "fail2ban",
+                             "--since", "24 hours ago", "-n", "5000"]):
+                if match := re.search(r"\] Ban (\S+)$", line):
+                    banned.add(match.group(1))
+        add("fail2ban", "Automatic bans (fail2ban)", "pass",
+            f"Running; {len(banned)} addresses banned in the last 24 hours." if can_read_journal() else "Running.")
+
+    def admins():
+        members = set()
+        for line in run(["getent", "group", "sudo", "wheel", "admin"]):
+            members |= {m for m in line.split(":")[-1].split(",") if m}
+        add("admins", "Users with admin rights", "info",
+            ", ".join(sorted(members)) if members else "None found in the sudo, wheel or admin groups.")
+
+    def accounts():
+        text = read_text("/etc/passwd")
+        if text is None:
+            return add("accounts", "Account safety", "info", "Could not read the account list.")
+        extra, empty = [], []
+        for line in text.splitlines():
+            parts = line.split(":")
+            if len(parts) < 4 or line.startswith("#"):
+                continue
+            if parts[2] == "0" and parts[0] != "root":
+                extra.append(parts[0])
+            if parts[1] == "":
+                empty.append(parts[0])
+        if extra or empty:
+            problems = ([f"extra accounts with root rights: {', '.join(extra)}"] if extra else []) + \
+                       ([f"accounts without a password: {', '.join(empty)}"] if empty else [])
+            add("accounts", "Account safety", "fail", "; ".join(problems).capitalize() + ".")
+        else:
+            add("accounts", "Account safety", "pass", "Only root has root rights, and no account lacks a password entry.")
+
+    def alerts():
+        on = run(["systemctl", "is-active", "tuxdeck-alerts.timer"])[:1] == ["active"]
+        add("alerts", "TuxDeck alerts", "pass" if on else "info",
+            "Alerts are on." if on else "Alerts are off. Turn them on with: sudo tuxdeck-alerts setup")
+
+    for function in (root_login, password_login, updates, reboot, auto_updates, firewall, fail2ban,
+                     admins, accounts, alerts):
+        attempt(function)
+    return checks
+
+
+def security_snapshot(days, checks):
+    return {"ssh": ssh_activity(days), "sessions": sessions(), "checks": checks, "range_days": days}
+
+
+class SecurityWorker(threading.Thread):
+    """Does the slow log and update checks in the background, so live readings never wait."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.days, self.wake, self.version, self.result = 1, threading.Event(), 0, None
+
+    def run(self):
+        checks, last_checks = [], 0.0
+        while True:
+            if time.monotonic() - last_checks > 300 or not checks:
+                checks, last_checks = hygiene(), time.monotonic()
+            self.result = security_snapshot(self.days, checks)
+            self.version += 1
+            self.wake.wait(30)
+            self.wake.clear()
+
+    def ask_for(self, days):
+        if days in RANGES and days != self.days:
+            self.days = days
+            self.wake.set()
+
+
+def handle_requests(worker, state, timeout):
+    """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each).
+    Returns False when the browser has gone away."""
+    ready, _, _ = select.select([0], [], [], timeout)
+    if not ready:
+        return True
+    chunk = os.read(0, 4096)
+    state["buffer"] += chunk
+    if not chunk or len(state["buffer"]) > 8192:
+        return False
+    *lines, state["buffer"] = state["buffer"].split(b"\n")
+    for line in lines:
+        try:
+            worker.ask_for(int(json.loads(line)["range"]))
+        except (ValueError, KeyError, TypeError):
+            pass
+    return True
 
 
 def busy_percent(now, before):
@@ -285,9 +532,15 @@ def snapshot(previous):
 def main():
     once = "--once" in sys.argv
     previous = (cpu_times(), network_bytes(), time.monotonic())
-    count = 0
+    count, shown = 0, 0
+    worker, state = SecurityWorker(), {"buffer": b""}
+    if not once:
+        worker.start()
     while True:
-        time.sleep(1 if once else 2)
+        if once:
+            time.sleep(1)
+        elif not handle_requests(worker, state, 2):
+            return
         data, previous = snapshot(previous)
         if count % 2 == 0:  # busiest processes every 4 seconds
             data["processes"] = processes()
@@ -297,8 +550,11 @@ def main():
             data["services"] = services()
             data["logs"] = logs()
             data["ports"] = ports()
-        if count % 15 == 0:  # login activity every 30 seconds
-            data["security"] = {"ssh": ssh_activity(), "sessions": sessions()}
+        if once:
+            data["security"] = security_snapshot(1, hygiene())
+        elif worker.version != shown:  # new login history or checks are ready
+            shown = worker.version
+            data["security"] = worker.result
         count += 1
         print(json.dumps(data), flush=True)
         if once:

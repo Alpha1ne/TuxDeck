@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TuxDeck</title>
 <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/vendor/xterm.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -26,6 +27,7 @@
     <button data-view="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg>Security<em id="badge-security"></em></button>
     <button data-view="ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg>Ports</button>
     <button data-view="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 11h8M8 15h8"/></svg>Logs</button>
+    <button data-view="terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 10l3 2-3 2M12 15h5"/></svg>Terminal</button>
     <button id="logout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/></svg>Log out</button>
   </nav>
 
@@ -39,13 +41,37 @@
     </header>
 
     <section id="view-overview" class="view">
-      <div class="kpis">
-        <article class="panel kpi"><span>CPU</span><b id="k-cpu">-</b><small id="k-cpu-sub"></small><canvas id="sp-cpu"></canvas></article>
-        <article class="panel kpi"><span>Memory</span><b id="k-ram">-</b><small id="k-ram-sub"></small><canvas id="sp-ram"></canvas></article>
-        <article class="panel kpi"><span>Disk</span><b id="k-disk">-</b><small id="k-disk-sub"></small><div class="bar"><i id="disk-bar"></i></div></article>
-        <article class="panel kpi"><span>Network in</span><b id="k-in">-</b><small>received per second</small><canvas id="sp-in"></canvas></article>
-        <article class="panel kpi"><span>Network out</span><b id="k-out">-</b><small>sent per second</small><canvas id="sp-out"></canvas></article>
-        <article class="panel kpi"><span>Load average</span><b id="k-load">-</b><small id="k-load-sub"></small><canvas id="sp-load"></canvas></article>
+      <div class="orbs">
+        <article class="orb cpu">
+          <div class="ring" id="r-cpu"><b id="k-cpu">-</b></div>
+          <span>CPU</span><small id="k-cpu-sub"></small>
+          <canvas id="sp-cpu"></canvas>
+        </article>
+        <article class="orb ram">
+          <div class="ring" id="r-ram"><b id="k-ram">-</b></div>
+          <span>Memory</span><small id="k-ram-sub"></small>
+          <canvas id="sp-ram"></canvas>
+        </article>
+        <article class="orb disk">
+          <div class="ring" id="r-disk"><b id="k-disk">-</b></div>
+          <span>Disk</span><small id="k-disk-sub"></small>
+          <canvas aria-hidden="true"></canvas>
+        </article>
+        <article class="orb in">
+          <div class="ring" id="r-in"><b id="k-in">-</b></div>
+          <span>Network in</span><small>per second</small>
+          <canvas id="sp-in"></canvas>
+        </article>
+        <article class="orb out">
+          <div class="ring" id="r-out"><b id="k-out">-</b></div>
+          <span>Network out</span><small>per second</small>
+          <canvas id="sp-out"></canvas>
+        </article>
+        <article class="orb load">
+          <div class="ring" id="r-load"><b id="k-load">-</b></div>
+          <span>Load average</span><small id="k-load-sub"></small>
+          <canvas id="sp-load"></canvas>
+        </article>
       </div>
 
       <div class="middle">
@@ -129,18 +155,52 @@
     </section>
 
     <section id="view-security" class="view" hidden>
+      <div class="toolbar">
+        <div id="sec-range" class="chips" role="group" aria-label="Time range">
+          <button type="button" data-days="1" class="on">24 hours</button>
+          <button type="button" data-days="7">7 days</button>
+          <button type="button" data-days="30">30 days</button>
+        </div>
+        <span id="sec-period" class="muted"></span>
+        <span class="spacer"></span>
+        <div class="chips" role="group" aria-label="Export">
+          <button type="button" id="export-sources" disabled>Sources CSV</button>
+          <button type="button" id="export-logins" disabled>Logins CSV</button>
+          <button type="button" id="export-json" disabled>Report JSON</button>
+        </div>
+      </div>
       <div class="panel tiles four">
-        <div><b id="s-failed">-</b><span>Failed SSH attempts (24h)</span></div>
+        <div><b id="s-failed">-</b><span>Failed SSH attempts</span></div>
         <div><b id="s-sources">-</b><span>Source addresses</span></div>
-        <div><b id="s-success">-</b><span>Successful logins (24h)</span></div>
+        <div><b id="s-success">-</b><span>Successful logins</span></div>
         <div><b id="s-sessions">-</b><span>Sessions open now</span></div>
       </div>
       <p id="s-note" role="status"></p>
-      <div class="panel"><h2>Failed attempts per hour</h2><canvas id="hours" aria-label="Failed SSH attempts for each of the last 24 hours"></canvas></div>
+
+      <div class="panel">
+        <h2>Server hygiene <span id="checks-summary" class="muted"></span></h2>
+        <ul id="checks" class="checks"></ul>
+      </div>
+
+      <div class="panel"><h2>Failed attempts over time</h2><canvas id="hours" aria-label="Failed SSH attempts over the selected period"></canvas></div>
+
+      <div class="panel">
+        <h2>Where the attempts come from</h2>
+        <div class="globe-wrap">
+          <canvas id="globe" tabindex="0" aria-label="Rotating globe marking the countries that failed SSH logins come from"></canvas>
+          <div>
+            <ol id="countries" class="countries"></ol>
+            <p id="globe-note" class="muted"></p>
+          </div>
+        </div>
+        <p class="muted fine">Each marker is the centre of a country, not the attacker's exact position, and VPNs
+          and proxies hide the real origin. Counts use the busiest 100 source addresses. Drag the globe to turn it.</p>
+      </div>
+
       <div class="panel">
         <h2>Failed attempts by source</h2>
         <div class="scroll"><table>
-          <thead><tr><th>Address</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>Assessment</th></tr></thead>
+          <thead><tr><th>Address</th><th>Country</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>Assessment</th></tr></thead>
           <tbody id="s-attackers"></tbody>
         </table></div>
       </div>
@@ -160,8 +220,11 @@
           </table></div>
         </div>
       </div>
-      <p class="muted">MITRE ATT&amp;CK: T1110 Brute Force (5 or more failures from one address),
+      <p class="muted">MITRE ATT&amp;CK: T1110 Brute Force (5 or more failures from one address in the period),
         T1078 Valid Accounts (a successful login after that). These are indicators to investigate, not proof.</p>
+      <p class="muted fine">Country lookup uses GeoIP2Fast with MaxMind GeoLite2 data: this product includes GeoLite2 data
+        created by MaxMind, available from https://www.maxmind.com. Map: Natural Earth. Country positions:
+        mledoze/countries (ODbL).</p>
     </section>
 
     <section id="view-ports" class="view" hidden>
@@ -192,11 +255,35 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.7.0 · read-only dashboard</footer>
+    <section id="view-terminal" class="view" hidden>
+      <form id="term-gate" class="gate">
+        <h2>Terminal</h2>
+        <p>A shell on this server, running as <b id="term-user"></b> with that account's permissions only.
+          Confirm your password to open it.</p>
+        <input id="term-password" type="password" placeholder="Password" autocomplete="current-password" required>
+        <button>Open terminal</button>
+        <p id="term-message" role="alert"></p>
+      </form>
+      <div id="term-box" hidden>
+        <div class="stage-head">
+          <h2 id="term-title">Terminal</h2>
+          <button id="term-close" type="button">Close terminal</button>
+        </div>
+        <div id="term"></div>
+        <p class="muted">Closes after 30 minutes without typing. Everything started in it stops when it closes.</p>
+      </div>
+    </section>
+
+    <footer class="muted">TuxDeck 0.9.0</footer>
   </main>
 </div>
 <script src="/static/rack.js"></script>
 <script src="/static/viz.js"></script>
+<script src="/static/geo.js"></script>
+<script src="/static/globe.js"></script>
+<script src="/static/vendor/xterm.js"></script>
+<script src="/static/vendor/addon-fit.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/terminal.js"></script>
 </body>
 </html>

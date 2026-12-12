@@ -43,7 +43,7 @@ const Viz = (() => {
     }
   }
 
-  function bars(canvas, values, color) {
+  function bars(canvas, values, color, start = "24 hours ago") {
     const c = prepare(canvas);
     if (!c) return;
     const { g, w, h } = c;
@@ -54,7 +54,7 @@ const Viz = (() => {
       g.fillRect(i * step + 2, h - 16 - height, Math.max(2, step - 4), height);
     });
     g.fillStyle = "#7f93b3"; g.font = "11px system-ui, sans-serif";
-    g.fillText("24 hours ago", 2, h - 3);
+    g.fillText(start, 2, h - 3);
     g.textAlign = "right"; g.fillText("now", w - 2, h - 3);
     if (Math.max(...values)) g.fillText(`peak ${Math.max(...values)}`, w - 2, 11);
     g.textAlign = "left";
@@ -111,5 +111,5 @@ const Viz = (() => {
   }
   requestAnimationFrame(drawTowers);
 
-  return { lines, bars, setTowers };
+  return { lines, bars, setTowers, prepare };
 })();

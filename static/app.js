@@ -7,6 +7,11 @@ const USUAL = { 22: "SSH", 25: "SMTP", 53: "DNS", 67: "DHCP server", 68: "DHCP c
   9443: "TuxDeck", 27017: "MongoDB" };
 
 let socket, data = {}, services = [], ports = null, security = null, logs = [], serviceState = "";
+let secDays = 1, ssh24 = null; // ssh24 keeps the last 24 hour reading for the Overview page
+const PERIOD = { 1: "24 hours", 7: "7 days", 30: "30 days" };
+const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
+const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
+const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
 const history = { cpu: [], ram: [], in: [], out: [], load: [] };
 
 function element(tag, text, className) {
@@ -107,28 +112,147 @@ function checkPort() {
 
 function hourly() {
   const ssh = security && security.ssh;
-  const now = Math.floor(Date.now() / 3600000);
-  const found = new Map((ssh && ssh.hours) || []);
-  Viz.bars($("hours"), Array.from({ length: 24 }, (_, i) => found.get(now - 23 + i) || 0), RED);
+  if (!ssh || !ssh.bucket_seconds) { Viz.bars($("hours"), new Array(24).fill(0), RED); return; }
+  const size = ssh.bucket_seconds, count = Math.round(((security.range_days || 1) * 86400) / size);
+  const now = Math.floor(Date.now() / 1000 / size);
+  const found = new Map((ssh.buckets || []).map(([start, n]) => [start / size, n]));
+  Viz.bars($("hours"), Array.from({ length: count }, (_, i) => found.get(now - (count - 1) + i) || 0), RED,
+    `${PERIOD[security.range_days || 1]} ago`);
+}
+
+function showChecks(checks) {
+  const sorted = [...checks].sort((a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4));
+  const count = (status) => checks.filter((c) => c.status === status).length;
+  set("checks-summary", checks.length
+    ? `${count("fail")} need action, ${count("warn")} to review, ${count("pass")} passed` : "Checking...");
+  $("checks").replaceChildren(...sorted.map((c) => {
+    const row = element("li");
+    row.append(badge(CHECK_LABEL[c.status] || "Info", CHECK_KIND[c.status] || "inactive"),
+      element("b", c.title), element("span", c.detail, "muted"));
+    return row;
+  }));
+}
+
+// Group the source addresses by country for the globe and its list.
+function byCountry(ssh) {
+  const found = new Map();
+  let unlocated = 0;
+  for (const s of ssh.sources) {
+    const place = s.cc && GEO.countries[s.cc];
+    if (!place) { unlocated += s.attempts; continue; }
+    const row = found.get(s.cc) || { cc: s.cc, name: place[2], lat: place[0], lon: place[1], count: 0, addresses: 0 };
+    row.count += s.attempts;
+    row.addresses += 1;
+    found.set(s.cc, row);
+  }
+  return { list: [...found.values()].sort((a, b) => b.count - a.count), unlocated };
+}
+
+function showCountries(ssh) {
+  const { list, unlocated } = ssh ? byCountry(ssh) : { list: [], unlocated: 0 };
+  Globe.set(list);
+  const top = list[0] ? list[0].count : 1;
+  const rows = list.slice(0, 8).map((p) => {
+    const row = element("li");
+    const bar = element("i");
+    bar.style.width = `${Math.max(4, Math.round((100 * p.count) / top))}%`;
+    row.append(element("b", p.name), element("span", `${p.count} ${p.count === 1 ? "attempt" : "attempts"}, ${p.addresses} ${p.addresses === 1 ? "address" : "addresses"}`, "muted"), bar);
+    return row;
+  });
+  if (unlocated) rows.push(element("li", `${unlocated} ${unlocated === 1 ? "attempt" : "attempts"} from addresses with no country (private, IPv6 or unknown)`, "muted"));
+  $("countries").replaceChildren(...rows);
+  set("globe-note", ssh && !list.length && !unlocated ? "No failed attempts in this period." : ssh ? "" : "SSH logs are not available to this user.");
 }
 
 function showSecurity() {
-  const ssh = security.ssh;
-  for (const [id, value] of [["s-failed", ssh && ssh.failed], ["o-failed", ssh && ssh.failed],
-    ["s-sources", ssh && ssh.source_count], ["s-success", ssh && ssh.success_count],
-    ["o-success", ssh && ssh.success_count], ["s-sessions", security.sessions.length],
-    ["o-sessions", security.sessions.length]]) set(id, ssh || id.endsWith("sessions") ? value : "-");
-  $("s-failed").className = $("o-failed").className = ssh && ssh.brute_count ? "bad" : "";
-  set("badge-security", (ssh && ssh.brute_count) || "");
-  set("s-note", ssh ? "" : "This user cannot read SSH logs. Add it to the systemd-journal group, then log in again.");
-  fillTable("s-attackers", (ssh ? ssh.sources : []).map((s) => [element("b", s.ip), s.attempts, s.users.join(", "),
+  const ssh = security.ssh, days = security.range_days || 1;
+  if (days === 1) ssh24 = ssh;
+  const checks = security.checks || [];
+  showChecks(checks);
+  const failing = checks.filter((c) => c.status === "fail").length;
+  set("badge-security", ((ssh24 && ssh24.brute_count) || 0) + failing || "");
+  if (days === 1) {
+    for (const [id, value] of [["o-failed", ssh && ssh.failed], ["o-success", ssh && ssh.success_count],
+      ["o-sessions", security.sessions.length]]) set(id, ssh || id.endsWith("sessions") ? value : "-");
+    $("o-failed").className = ssh && ssh.brute_count ? "bad" : "";
+  }
+  const loading = days !== secDays;
+  for (const id of ["export-sources", "export-logins", "export-json"]) $(id).disabled = loading || !ssh;
+  if (loading) {
+    for (const id of ["s-failed", "s-sources", "s-success"]) set(id, "...");
+    set("sec-period", "");
+    set("s-note", `Loading the last ${PERIOD[secDays]} of logs. Long periods can take a few seconds.`);
+    return;
+  }
+  set("sec-period", `Last ${PERIOD[days]}`);
+  set("s-failed", ssh ? ssh.failed : "-");
+  set("s-sources", ssh ? ssh.source_count : "-");
+  set("s-success", ssh ? ssh.success_count : "-");
+  set("s-sessions", security.sessions.length);
+  $("s-failed").className = ssh && ssh.brute_count ? "bad" : "";
+  set("s-note", !ssh ? "This user cannot read SSH logs. Add it to the systemd-journal group, then log in again."
+    : ssh.truncated ? "This period has a very large log. Only the newest entries were read, so the counts may be lower than the real totals." : "");
+  fillTable("s-attackers", (ssh ? ssh.sources : []).map((s) => [element("b", s.ip),
+    (s.cc && GEO.countries[s.cc] && GEO.countries[s.cc][2]) || "-", s.attempts, s.users.join(", "),
     when(s.last), s.then_success ? badge("Login succeeded after failures (T1078)", "failed")
       : s.brute ? badge("Brute force (T1110)", "failed") : badge("Low", "inactive")]),
-    ssh ? "No failed attempts in the last 24 hours" : "Not available");
+    ssh ? `No failed attempts in the last ${PERIOD[days]}` : "Not available");
   fillTable("s-logins", (ssh ? ssh.successes : []).map((s) => [when(s.time), s.user, s.ip, s.method]),
-    ssh ? "No logins in the last 24 hours" : "Not available");
+    ssh ? `No logins in the last ${PERIOD[days]}` : "Not available");
   fillTable("s-who", security.sessions.map((s) => [s.user, s.from, s.tty]), "No open sessions");
+  showCountries(ssh);
   hourly();
+}
+
+function setRange(days) {
+  secDays = days;
+  document.querySelectorAll("#sec-range button").forEach((b) => b.classList.toggle("on", Number(b.dataset.days) === days));
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ range: days }));
+  if (security) showSecurity();
+}
+
+// ---- Export. Usernames come from attackers, so spreadsheet formulas are defused.
+function csvCell(value) {
+  let text = value === undefined || value === null ? "" : String(value);
+  if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+const csv = (header, rows) => `${[header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+const iso = (seconds) => new Date(seconds * 1000).toISOString();
+
+function download(kind, extension, type, text) {
+  const host = String(data.host || "server").replace(/[^\w.-]/g, "_");
+  const name = `tuxdeck-${host}-${kind}-${secDays}d-${new Date().toISOString().slice(0, 10)}.${extension}`;
+  const link = element("a");
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function exportSources() {
+  const ssh = security && security.ssh;
+  if (!ssh) return;
+  download("ssh-sources", "csv", "text/csv", csv(
+    ["address", "country", "failed_attempts", "usernames_tried", "last_seen_utc", "brute_force_t1110", "login_after_failures_t1078"],
+    ssh.sources.map((s) => [s.ip, s.cc || "", s.attempts, s.users.join(" "), iso(s.last), s.brute ? "yes" : "no", s.then_success ? "yes" : "no"])));
+}
+
+function exportLogins() {
+  const ssh = security && security.ssh;
+  if (!ssh) return;
+  download("ssh-logins", "csv", "text/csv", csv(["time_utc", "user", "address", "country", "method"],
+    ssh.successes.map((s) => [iso(s.time), s.user, s.ip, s.cc || "", s.method])));
+}
+
+function exportReport() {
+  if (!security || !security.ssh) return;
+  download("security-report", "json", "application/json", JSON.stringify({
+    generated_utc: new Date().toISOString(), host: data.host, period_days: secDays,
+    ssh: security.ssh, sessions: security.sessions, checks: security.checks || [],
+  }, null, 2));
 }
 
 function showLogs() {
@@ -160,9 +284,12 @@ function summarise() {
   const failed = services.filter((s) => s.active === "failed");
   const active = services.filter((s) => s.active === "active").length;
   const alerts = failed.map((s) => `${s.name} has failed`);
-  const ssh = security && security.ssh;
+  const ssh = ssh24;
   if (ssh && ssh.compromise_count) alerts.unshift("SSH login succeeded after repeated failures");
   if (ssh && ssh.brute_count) alerts.push(`Brute-force pattern from ${ssh.brute_count} address(es)`);
+  for (const check of (security && security.checks) || []) {
+    if (check.status === "fail") alerts.push(`Security check: ${check.title}`);
+  }
   for (const [key, label] of [["cpu", "CPU"], ["ram", "Memory"], ["disk", "Disk"]]) {
     if (data[`${key}_percent`] >= 90) alerts.push(`${label} usage is very high`);
   }
@@ -200,8 +327,6 @@ function update(next) {
   set("k-ram-sub", `${bytes(data.ram_used)} of ${bytes(data.ram_total)}`);
   set("k-disk", `${Math.round(data.disk_percent)}%`);
   set("k-disk-sub", `${bytes(data.disk_used)} of ${bytes(data.disk_total)}`);
-  $("disk-bar").style.width = `${data.disk_percent}%`;
-  $("disk-bar").style.background = level(data.disk_percent);
   set("k-in", bytes(data.net_in));
   set("k-out", bytes(data.net_out));
   set("k-load", data.load[0].toFixed(2));
@@ -211,6 +336,16 @@ function update(next) {
     ["out", data.net_out], ["load", data.load[0]]]) {
     history[key].push(value);
     if (history[key].length > 60) history[key].shift();
+  }
+
+  // Network rings compare with the busiest moment on screen; load compares with the core count.
+  const share = (key) => 100 * history[key][history[key].length - 1] / Math.max(1, ...history[key]);
+  for (const [key, value, color] of [["cpu", data.cpu_percent, level(data.cpu_percent)],
+    ["ram", data.ram_percent, data.ram_percent >= 75 ? level(data.ram_percent) : VIOLET],
+    ["disk", data.disk_percent, level(data.disk_percent)], ["in", share("in"), GREEN], ["out", share("out"), AMBER],
+    ["load", Math.min(100, 100 * data.load[0] / (cores.length || 1)), BLUE]]) {
+    $(`r-${key}`).style.setProperty("--p", value);
+    $(`r-${key}`).style.setProperty("--c", color);
   }
 
   const shownCores = cores.slice(0, 8).map((v, i) => ({ label: `Core ${i}`, value: v, hue: 197 }));
@@ -239,9 +374,16 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
   button.addEventListener("click", () => {
     document.querySelectorAll("nav [data-view]").forEach((b) => b.classList.toggle("on", b === button));
     document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${button.dataset.view}`; });
+    if (button.dataset.view !== "security" && secDays !== 1) setRange(1);
     drawCharts();
   });
 });
+document.querySelectorAll("#sec-range button").forEach((chip) => {
+  chip.addEventListener("click", () => setRange(Number(chip.dataset.days)));
+});
+$("export-sources").addEventListener("click", exportSources);
+$("export-logins").addEventListener("click", exportLogins);
+$("export-json").addEventListener("click", exportReport);
 document.querySelectorAll("#chips button").forEach((chip) => {
   chip.addEventListener("click", () => {
     document.querySelectorAll("#chips button").forEach((c) => c.classList.toggle("on", c === chip));
@@ -254,6 +396,8 @@ $("login").addEventListener("submit", (event) => {
   event.preventDefault();
   if (socket) socket.close();
   let failed = false;
+  secDays = 1; ssh24 = null; security = null;
+  document.querySelectorAll("#sec-range button").forEach((b) => b.classList.toggle("on", b.dataset.days === "1"));
   set("message", "Logging in...");
   const ws = socket = new WebSocket(`wss://${location.host}/ws`);
   ws.onopen = () => {
@@ -267,6 +411,7 @@ $("login").addEventListener("submit", (event) => {
   };
   ws.onclose = () => {
     if (ws !== socket || failed) return;
+    TermPanel.close();
     $("dash").hidden = true;
     $("login").hidden = false;
     set("message", "Disconnected. Log in again.");

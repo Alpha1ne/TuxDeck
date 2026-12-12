@@ -19,6 +19,7 @@ fi
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { echo "Python 3.9 or newer is needed."; exit 1; }
 
 id tuxdeck >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin tuxdeck
+id tuxdeck-alerts >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin tuxdeck-alerts
 umask 022
 mkdir -p "$DEST" "$CERTS"
 cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" "$DEST/"
@@ -35,7 +36,9 @@ chmod 640 "$CERTS/key.pem"
 chmod 644 "$CERTS/cert.pem"
 
 install -m 644 "$SRC/pam/$PAM_FILE" /etc/pam.d/tuxdeck
-cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.service" /etc/systemd/system/
+cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.service" \
+   "$SRC/tuxdeck-alerts.service" "$SRC/tuxdeck-alerts.timer" /etc/systemd/system/
+install -m 755 "$SRC/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
 systemctl daemon-reload
 systemctl enable tuxdeck-session.socket
 systemctl restart tuxdeck-session.socket
@@ -47,6 +50,7 @@ systemctl is-active --quiet tuxdeck || { echo "Service failed: journalctl -u tux
 echo
 echo "Installed. Open: https://$(hostname -I | awk '{print $1}'):9443"
 echo "The browser warns about the self-signed certificate; that is expected."
+echo "To get alerts on Telegram or email, run: sudo tuxdeck-alerts setup"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     echo "Firewall is on. To allow your LAN: sudo ufw allow from <your-subnet> to any port 9443 proto tcp"
 elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
