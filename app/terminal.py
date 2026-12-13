@@ -56,6 +56,9 @@ def main():
     if pid == 0:  # the shell: argv[0] starting with "-" makes it a login shell
         try:
             os.setsid()
+            # Python ignores these; a shell and its programs should get the normal behaviour back.
+            for number in (signal.SIGPIPE, signal.SIGXFSZ):
+                signal.signal(number, signal.SIG_DFL)
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
             for number in (0, 1, 2):
                 os.dup2(slave, number)

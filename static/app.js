@@ -395,7 +395,8 @@ document.querySelectorAll("#chips button").forEach((chip) => {
 $("login").addEventListener("submit", (event) => {
   event.preventDefault();
   if (socket) socket.close();
-  let failed = false;
+  let failed = false, idled = false;
+  idleLimit = 0; lastInput = Date.now(); lastPing = 0;
   secDays = 1; ssh24 = null; security = null;
   document.querySelectorAll("#sec-range button").forEach((b) => b.classList.toggle("on", b.dataset.days === "1"));
   set("message", "Logging in...");
@@ -407,6 +408,8 @@ $("login").addEventListener("submit", (event) => {
   ws.onmessage = (message) => {
     const reading = JSON.parse(message.data);
     if (reading.error) { failed = true; set("message", reading.error); return; }
+    if (reading.idle_limit !== undefined) { idleLimit = reading.idle_limit; lastInput = Date.now(); return; }
+    if (reading.idle) { idled = true; return; }
     update(reading);
   };
   ws.onclose = () => {
@@ -414,9 +417,34 @@ $("login").addEventListener("submit", (event) => {
     TermPanel.close();
     $("dash").hidden = true;
     $("login").hidden = false;
-    set("message", "Disconnected. Log in again.");
+    $("idle-banner").hidden = true;
+    set("message", idled ? "You were logged out because the dashboard was not used for a while. Log in again."
+      : "Disconnected. Log in again.");
   };
 });
+// ---- Idle logout. The server decides; the page tells it while someone is using the dashboard.
+let idleLimit = 0, lastInput = Date.now(), lastPing = 0;
+function sendPing() {
+  lastPing = Date.now();
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send('{"ping":1}');
+}
+function userActive() {
+  lastInput = Date.now();
+  const warned = !$("idle-banner").hidden;
+  $("idle-banner").hidden = true;
+  if (warned || lastInput - lastPing > 15000) sendPing();
+}
+for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
+  document.addEventListener(name, userActive, { capture: true, passive: true });
+}
+setInterval(() => {
+  if (!idleLimit || $("dash").hidden) return;
+  const left = idleLimit - (Date.now() - lastInput) / 1000;
+  const banner = $("idle-banner");
+  if (left > Math.min(60, idleLimit / 2)) { banner.hidden = true; return; }
+  banner.hidden = false;
+  banner.textContent = `Logging out in ${Math.max(0, Math.ceil(left))} seconds because the dashboard is not being used. Press any key to stay logged in.`;
+}, 1000);
 $("filter").addEventListener("input", showServices);
 $("log-filter").addEventListener("input", showLogs);
 $("port").addEventListener("input", checkPort);

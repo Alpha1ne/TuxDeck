@@ -10,5 +10,6 @@ rm -f /etc/systemd/system/tuxdeck.service /etc/systemd/system/tuxdeck-session.so
 rm -rf /opt/tuxdeck /etc/tuxdeck /var/lib/tuxdeck-alerts
 userdel tuxdeck 2>/dev/null || true
 userdel tuxdeck-alerts 2>/dev/null || true
+groupdel tuxdeck-users 2>/dev/null || true
 systemctl daemon-reload
 echo "TuxDeck removed. System packages and firewall rules were left as they are."

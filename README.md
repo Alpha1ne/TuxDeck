@@ -7,7 +7,8 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** early version (0.9.0). The PAM login helper, the web terminal and the alerts service have not had a security review.
+> **Status:** version 0.10.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
 
@@ -32,7 +33,8 @@ Shown with sample data.
   live data
 - Circular live gauges and graphs for CPU (per core), memory, disk, network traffic and load average
 - System details, busiest processes (command names only), service health and a "needs attention" list
-- Log in with a Linux username and password (checked by PAM, as Cockpit does)
+- Log in with a Linux username and password (checked by PAM, as Cockpit does); only members of the group `tuxdeck-users` are allowed
+- Automatic logout after 15 idle minutes (changeable), with a warning before it happens
 - systemd service list with search, status filters and descriptions; failed services are listed first
 - Listening TCP and UDP ports as a port map and table, with a check for whether a port number is free
 - Recent warnings and errors from the journal, with search
@@ -65,17 +67,30 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.9.0_all.deb
+sudo apt install ./tuxdeck_0.10.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
-hidden). With the `.deb` package, create a user yourself: `sudo adduser deck`.
+hidden), and allows that user to log in. With the `.deb` package, create a user yourself:
+
+```bash
+sudo adduser deck
+sudo usermod -aG tuxdeck-users,systemd-journal deck
+```
+
+`tuxdeck-users` is the group allowed to log in to the dashboard, and `systemd-journal` lets the account read system logs.
+The installer prints the certificate fingerprint; see [SECURITY.md](SECURITY.md#https-and-the-certificate).
+
+### Upgrading
+
+Run `git pull` and `sudo bash install.sh` again (or install the newer `.deb`). **From 0.9.x:** only members of
+`tuxdeck-users` can log in now, so add your existing login users: `sudo usermod -aG tuxdeck-users <username>`.
 
 ## Usage
 
 1. Open `https://<server-ip>:9443` in a browser.
 2. Accept the warning for the self-signed certificate.
-3. Log in with a normal Linux account. Root login is refused.
+3. Log in with a Linux account that is in the group `tuxdeck-users`. Root login is refused.
 
 If a firewall is active, allow port `9443/tcp` from your own network only.
 
@@ -84,6 +99,9 @@ If a firewall is active, allow port `9443/tcp` from your own network only.
 | Check status | `systemctl status tuxdeck` |
 | Restart | `sudo systemctl restart tuxdeck` |
 | View TuxDeck's logs | `sudo journalctl -u tuxdeck` |
+| Allow another user | `sudo usermod -aG tuxdeck-users <username>` |
+
+Settings (listen address, port, idle logout) go in `/etc/tuxdeck/tuxdeck.env`; see [SECURITY.md](SECURITY.md#settings).
 
 ## Architecture
 
@@ -173,15 +191,19 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 
 ## Security
 
-- Passwords are not stored or logged.
-- Only the `tuxdeck` group can connect to the login socket.
-- The root helper uses the Python standard library only.
-- Root and `nologin` accounts are refused.
-- Five failed logins from one address block it for 5 minutes (reset when the service restarts).
-- WebSocket connections from other websites are rejected.
-- Use it on a LAN, VPN or firewall rule limited to your IP. **Do not open port 9443 to everyone.**
+The full explanation is in [SECURITY.md](SECURITY.md). In short:
+
+- Only members of `tuxdeck-users` can log in. Root and `nologin` accounts are refused, and every kind of
+  failure gives the same message after about the same delay.
+- Passwords are checked by PAM and are never stored or logged.
+- 5 failed logins from one address block it for 5 minutes; there are also per-username limits and caps on
+  connections and sessions.
+- The web app runs as an unprivileged user with a strict systemd sandbox. Only a small helper runs as root,
+  and only to check the password and drop to the user.
+- Idle dashboards log out after 15 minutes. WebSocket connections from other websites are rejected.
+- Use it on a LAN, VPN or a firewall rule limited to your IP. **Do not open port 9443 to everyone.**
 - **Terminal:** it runs as the account you log in with, never as root, so it can do only what that
-  account can do over SSH. A stolen password now gives a shell, so keep port 9443 on a VPN or limited to your IP.
+  account can do over SSH. A stolen password gives a shell, so keep port 9443 on a VPN or limited to your IP.
   Opening and closing are logged (`sudo journalctl -u tuxdeck | grep Terminal`). It closes after 30 minutes
   without typing, and everything started in it stops when it closes. It does not appear in `who` or wtmp, and
   commands are not audited unless you set up `auditd`.
@@ -195,10 +217,13 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 
 | Problem | Check |
 |---|---|
+| "Wrong username or password" but the password is right | The account must be in `tuxdeck-users`: `id <user>`, then `sudo usermod -aG tuxdeck-users <user>`. Root and `nologin` accounts never work |
 | "Login service is not available." | `systemctl status tuxdeck-session.socket` |
+| Logged out unexpectedly | Idle logout (15 minutes by default); see `TUXDECK_IDLE_MINUTES` in [SECURITY.md](SECURITY.md#settings) |
+| Page does not load | `systemctl status tuxdeck`; check that the firewall or cloud security group allows your address on port 9443 |
 | Security page says logs cannot be read | `sudo usermod -aG systemd-journal <user>`, then log in again |
 | 7 or 30 days shows little | The journal is shorter than that: `journalctl --disk-usage` |
-| Countries missing | `/opt/tuxdeck/venv/bin/pip show geoip2fast`; IPv6 and private addresses have no country |
+| Countries missing | `/opt/tuxdeck/venv/bin/pip show geoip2fast` (the installer prints a note if it could not be built); IPv6 and private addresses have no country |
 | No alerts arrive | `sudo tuxdeck-alerts test`, then `systemctl status tuxdeck-alerts.timer` and `sudo journalctl -u tuxdeck-alerts -n 20` |
 | Terminal says "turned off" | Delete `/etc/tuxdeck/terminal.off` |
 | Password refused | `sudo journalctl -u 'tuxdeck-session@*' -n 20` |
@@ -217,7 +242,7 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 | `app/server.py` | Web server |
 | `app/session.py` | PAM login helper |
 | `pam/` | PAM settings for Debian and RHEL |
-| `tests/` | Parser tests: `python3 -m unittest discover tests` |
+| `tests/` | Tests: `python3 -m unittest discover tests` (the web server tests need `pip install fastapi httpx` and are skipped without them) |
 | `app/bridge.py` | Collects system information |
 | `app/terminal.py` | Runs the shell for the web terminal |
 | `app/alerts.py` | Telegram and email alerts (`tuxdeck-alerts` command) |
@@ -226,6 +251,9 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 | `static/geo.js` | Generated map data for the globe (`tools/make_map_data.py`) |
 | `static/vendor/` | xterm.js terminal library (MIT) |
 | `install.sh`, `uninstall.sh` | Script-based setup and removal |
+| `packaging/install-deps.sh` | Builds the private Python environment (used by both install methods) |
+| `requirements.txt`, `requirements-geo.txt` | Python libraries; the second one (country lookup) is optional |
+| `SECURITY.md` | Threat model, controls, settings, hardening checklist, known limits |
 | `tuxdeck*.service`, `tuxdeck-session.socket`, `tuxdeck-alerts.timer` | systemd units |
 | `packaging/build-deb.sh` | Builds the `.deb` package |
 
@@ -247,8 +275,8 @@ curl -fsSL https://alpha1ne.github.io/TuxDeck/tuxdeck.gpg | sudo tee /usr/share/
 echo "deb [signed-by=/usr/share/keyrings/tuxdeck.gpg] https://alpha1ne.github.io/TuxDeck stable main" | sudo tee /etc/apt/sources.list.d/tuxdeck.list
 sudo apt update
 sudo apt install tuxdeck
-sudo adduser deck                          # login user for the dashboard
-sudo usermod -aG systemd-journal deck      # lets it read system logs
+sudo adduser deck                                       # login user for the dashboard
+sudo usermod -aG tuxdeck-users,systemd-journal deck     # allowed to log in; can read system logs
 ```
 
 Update later with `sudo apt update && sudo apt upgrade`.

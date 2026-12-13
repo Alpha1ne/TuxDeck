@@ -7,7 +7,7 @@ SocketUser=root
 SocketGroup=tuxdeck
 SocketMode=0660
 Accept=yes
-MaxConnections=16
+MaxConnections=64
 
 [Install]
 WantedBy=sockets.target

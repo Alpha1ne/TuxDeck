@@ -3,8 +3,9 @@ Description=TuxDeck login session
 CollectMode=inactive-or-failed
 
 [Service]
+# No sandbox here on purpose: the web terminal's shell runs under this service as the logged-in
+# user, and sandbox options would be inherited by the shell (for example sudo would stop working).
 ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/session.py
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-PrivateTmp=true

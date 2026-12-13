@@ -86,6 +86,23 @@ class FindEvents(unittest.TestCase):
         self.assertNotIn("\n", text)
         self.assertNotIn("\x1b", text)
 
+    def test_names_are_limited_to_safe_characters(self):
+        data = ssh(source("203.0.113.5", users=("evil.io/login", "a b", "ok_name-1.x")))
+        text = alerts.find_events(NOW, {}, data, None, None, ALL_ON)[0][0][1]
+        self.assertIn("evil.io?login, a?b, ok_name-1.x", text)
+
+    def test_an_ssh_flood_cannot_push_other_alerts_out_of_the_message(self):
+        flood = [source(f"203.0.113.{i}") for i in range(1, 40)]
+        events, _ = alerts.find_events(NOW, {}, ssh(*flood), [port(22)], None, ALL_ON)
+        _, state = alerts.find_events(NOW, {}, ssh(), [port(22)], None, ALL_ON)
+        events, _ = alerts.find_events(NOW + 60, state, ssh(*flood), [port(22), port(8081)], (["bob"], 9), ALL_ON)
+        _, text = alerts.format_message("web1", events)
+        lines = text.splitlines()
+        self.assertLessEqual(len(lines), alerts.MAX_LINES + 1)
+        self.assertTrue(lines[0].startswith("Warning: New listening port 8081/tcp"))
+        self.assertTrue(lines[1].startswith("Warning: 1 failed sudo attempt"))
+        self.assertIn("SSH brute force from 34 more addresses", text)
+
     def test_one_message_with_a_line_limit(self):
         events = [("warning", f"event {i}") for i in range(20)] + [("critical", "bad")]
         subject, text = alerts.format_message("web1\nevil", events)
@@ -213,6 +230,10 @@ class Sending(unittest.TestCase):
         results = alerts.notify(parser, "S", "B")
         self.assertIsNone(results["telegram"])
         self.assertIn("Email", results["email"])
+
+    def test_a_typo_in_the_email_security_setting_never_sends_in_plain_text(self):
+        parser = config(email={"host": "127.0.0.1", "port": "1", "security": "startls", "sender": "a@b.c", "to": "d@e.f"})
+        self.assertIn("starttls, ssl or none", alerts.notify(parser, "S", "B")["email"])
 
     def test_incomplete_settings_are_reported_not_crashed(self):
         results = alerts.notify(config(telegram={"token": "t"}), "S", "B")

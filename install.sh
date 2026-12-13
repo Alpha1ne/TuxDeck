@@ -20,15 +20,25 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { echo "Python 3
 
 id tuxdeck >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin tuxdeck
 id tuxdeck-alerts >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin tuxdeck-alerts
+# Only members of this group may log in to the dashboard (checked by PAM).
+getent group tuxdeck-users >/dev/null || groupadd --system tuxdeck-users
 umask 022
 mkdir -p "$DEST" "$CERTS"
-cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" "$DEST/"
-chmod -R a+rX "$DEST"
-python3 -m venv "$DEST/venv"
-"$DEST/venv/bin/pip" install -q -r "$DEST/requirements.txt"
+# Stop the old version while its files are replaced (on a first install there is nothing to stop).
+systemctl stop tuxdeck 2>/dev/null || true
+# Replace the old program files completely, so nothing removed lingers. The Python environment is kept.
+rm -rf "$DEST/app" "$DEST/static"
+cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" "$SRC/requirements-geo.txt" "$SRC/packaging/install-deps.sh" "$DEST/"
+find "$DEST" -name __pycache__ -type d -prune -exec rm -rf {} +
+sh "$DEST/install-deps.sh" "$DEST"
 
 if [ ! -f "$CERTS/key.pem" ]; then
+    # Name the host and its addresses in the certificate, so browsers can check them.
+    SAN="DNS:$(hostname)"
+    for ip in $(hostname -I 2>/dev/null); do SAN="$SAN,IP:$ip"; done
     openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$(hostname)" \
+        -addext "subjectAltName=$SAN" -keyout "$CERTS/key.pem" -out "$CERTS/cert.pem" 2>/dev/null \
+    || openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$(hostname)" \
         -keyout "$CERTS/key.pem" -out "$CERTS/cert.pem" 2>/dev/null
 fi
 chown root:tuxdeck "$CERTS/key.pem"
@@ -50,6 +60,8 @@ systemctl is-active --quiet tuxdeck || { echo "Service failed: journalctl -u tux
 echo
 echo "Installed. Open: https://$(hostname -I | awk '{print $1}'):9443"
 echo "The browser warns about the self-signed certificate; that is expected."
+echo "To be sure it is YOUR server, compare the SHA-256 fingerprint the browser shows with:"
+echo "  $(openssl x509 -in "$CERTS/cert.pem" -noout -fingerprint -sha256)"
 echo "To get alerts on Telegram or email, run: sudo tuxdeck-alerts setup"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     echo "Firewall is on. To allow your LAN: sudo ufw allow from <your-subnet> to any port 9443 proto tcp"
@@ -59,7 +71,7 @@ fi
 
 # Offer to set up a login user. Skipped when there is no terminal to ask on.
 setup_user() {
-    local name answer
+    local name answer created=0
     echo
     read -rp "Dashboard username to create [deck, or 'skip']: " name </dev/tty
     name="${name:-deck}"
@@ -68,15 +80,24 @@ setup_user() {
         if [ "$(id -u "$name")" -lt 1000 ]; then
             echo "'$name' is a system account. Nothing changed."; return 0
         fi
-        read -rp "User '$name' already exists. Set a new password? [y/N]: " answer </dev/tty
-        [[ "$answer" == [yY] ]] || return 0
     else
         if ! [[ "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
             echo "Use lowercase letters, digits, - or _. Nothing changed."; return 0
         fi
         useradd --create-home --shell /bin/bash "$name"
+        created=1
     fi
+    # Only members of tuxdeck-users can log in. Also let them read the system log.
+    usermod -aG tuxdeck-users "$name"
     getent group systemd-journal >/dev/null && usermod -aG systemd-journal "$name"
+    if [ "$created" -eq 0 ]; then
+        read -rp "User '$name' already exists. Set a new password? [y/N]: " answer </dev/tty
+        if ! [[ "$answer" == [yY] ]]; then
+            echo "Added '$name' to tuxdeck-users. Password unchanged."
+            echo "Log in to the dashboard as: $name"
+            return 0
+        fi
+    fi
     # passwd hides what is typed, so the password never appears on screen or in history.
     passwd "$name" </dev/tty || echo "Password not set. Run: sudo passwd $name"
     echo "Log in to the dashboard as: $name"
@@ -85,4 +106,9 @@ if { true </dev/tty; } 2>/dev/null; then
     setup_user
 else
     echo "No terminal: create a login user with 'sudo adduser <name>'."
+fi
+if [ -z "$(getent group tuxdeck-users | cut -d: -f4)" ]; then
+    echo
+    echo "IMPORTANT: nobody can log in yet. Only members of the group tuxdeck-users may."
+    echo "Allow an existing account with:  sudo usermod -aG tuxdeck-users <username>"
 fi

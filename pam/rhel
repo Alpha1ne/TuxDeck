@@ -1,3 +1,7 @@
-auth     include  password-auth
-account  required pam_nologin.so
-account  include  password-auth
+# TuxDeck login. Only members of the tuxdeck-users group may use the dashboard, and
+# every failed login (wrong password, unknown name, not in the group) takes the same time.
+auth     optional  pam_faildelay.so delay=2000000
+auth     requisite pam_succeed_if.so user ingroup tuxdeck-users quiet
+auth     include   password-auth
+account  required  pam_nologin.so
+account  include   password-auth

@@ -1,0 +1,3 @@
+# Optional: country names for the attacker globe. This package ships only as source, so the
+# installer builds it as an unprivileged user and installs the result. TuxDeck works without it.
+geoip2fast==1.2.2

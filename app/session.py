@@ -9,8 +9,11 @@ import ctypes.util
 import json
 import os
 import pwd
+import random
+import re
 import signal
 import sys
+import time
 from ctypes import CFUNCTYPE, POINTER, byref, c_char_p, c_int, c_void_p
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,8 +80,28 @@ def reply(data):
     os.write(1, (json.dumps(data) + "\n").encode())
 
 
+def log(message):
+    """One line for the system journal (this unit's stderr). Never put a password in here."""
+    print(f"tuxdeck-session: {message}", file=sys.stderr, flush=True)
+
+
+def safe(text, length=64):
+    """Names come from whoever connects: keep log lines to plain visible characters."""
+    return re.sub(r"[^\x21-\x7e]", "?", str(text))[:length]
+
+
+def set_loginuid(uid):
+    """Record who logged in for the audit system, as sshd does, so commands can be traced to this login."""
+    try:
+        with open("/proc/self/loginuid", "w") as handle:
+            handle.write(str(uid))
+    except OSError:
+        pass  # no audit support here
+
+
 def main():
     signal.alarm(30)  # give up if no complete request or PAM hangs
+    account = None
     try:
         request = json.loads(sys.stdin.buffer.readline(8192))
         user, password = str(request["user"]), str(request["password"])
@@ -88,20 +111,32 @@ def main():
         rows = min(max(int(request.get("rows", 24)), 1), 200)
         if "\0" in user + password + address:
             raise ValueError
-        account = pwd.getpwnam(user)
-        accepted = pam_check(account.pw_name, password, address)
+        try:
+            account = pwd.getpwnam(user)
+        except KeyError:
+            pass
+        if account and (account.pw_uid == 0 or os.path.basename(account.pw_shell) in ("nologin", "false")):
+            # Never even check the password of root or a service account: a correct guess
+            # must not be confirmed by anything, including how long the answer takes.
+            log(f"refused {safe(account.pw_name)}: root and accounts without a login shell cannot log in")
+            account = None
+            accepted = False
+            time.sleep(random.uniform(1.5, 2.5))
+        else:
+            # Ask PAM even when the name does not exist, so every wrong login takes the same
+            # time and nobody can tell which usernames are real.
+            accepted = pam_check(account.pw_name if account else user, password, address)
+            accepted = accepted and account is not None
     except (ValueError, KeyError, TypeError, OverflowError):
         accepted = False
     if not accepted:
         return reply({"error": "Wrong username or password."})
-    if account.pw_uid == 0:
-        return reply({"error": "Root login is not allowed. Use a normal account."})
-    if os.path.basename(account.pw_shell) in ("nologin", "false"):
-        return reply({"error": "This account is not allowed to log in."})
 
     if terminal and os.path.exists(TERMINAL_OFF):
         return reply({"error": "The terminal is turned off on this server."})
 
+    log(f"accepted {'terminal' if terminal else 'dashboard'} login for {safe(account.pw_name)} from {safe(address)}")
+    set_loginuid(account.pw_uid)
     # Drop root for good before running anything else.
     os.initgroups(account.pw_name, account.pw_gid)
     os.setgid(account.pw_gid)

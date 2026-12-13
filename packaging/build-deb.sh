@@ -2,7 +2,7 @@
 # Builds tuxdeck_<version>_all.deb in the project folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=0.9.0
+VERSION=0.10.0
 umask 022
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
@@ -10,7 +10,7 @@ chmod 755 "$ROOT"
 mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/tuxdeck/app" "$ROOT/opt/tuxdeck/static" "$ROOT/lib/systemd/system" "$ROOT/etc/pam.d" "$ROOT/usr/bin"
 cp app/*.py "$ROOT/opt/tuxdeck/app/"
 cp -r static/* "$ROOT/opt/tuxdeck/static/"
-cp requirements.txt "$ROOT/opt/tuxdeck/"
+cp requirements.txt requirements-geo.txt packaging/install-deps.sh "$ROOT/opt/tuxdeck/"
 cp tuxdeck.service tuxdeck-session.socket tuxdeck-session@.service tuxdeck-alerts.service tuxdeck-alerts.timer "$ROOT/lib/systemd/system/"
 cp tuxdeck-alerts "$ROOT/usr/bin/tuxdeck-alerts"
 cp pam/debian "$ROOT/etc/pam.d/tuxdeck"
@@ -23,7 +23,7 @@ Package: tuxdeck
 Version: $VERSION
 Architecture: all
 Maintainer: Alpha1ne <Alpha1ne@users.noreply.github.com>
-Depends: python3 (>= 3.9), python3-venv, openssl, libpam-runtime, iproute2, procps, adduser
+Depends: python3 (>= 3.9), python3-venv, openssl, libpam-runtime, iproute2, procps, adduser, util-linux
 Section: admin
 Priority: optional
 Description: Small Cockpit-style web dashboard for Linux servers
@@ -39,11 +39,18 @@ set -e
 umask 022
 id tuxdeck >/dev/null 2>&1 || adduser --system --group --no-create-home tuxdeck
 id tuxdeck-alerts >/dev/null 2>&1 || adduser --system --group --no-create-home tuxdeck-alerts
-python3 -m venv /opt/tuxdeck/venv
-/opt/tuxdeck/venv/bin/pip install -q -r /opt/tuxdeck/requirements.txt
+# Only members of this group may log in to the dashboard (checked by PAM).
+getent group tuxdeck-users >/dev/null || addgroup --system tuxdeck-users
+# Stop the old version while its Python environment is rebuilt (nothing to stop on a first install).
+[ -d /run/systemd/system ] && systemctl stop tuxdeck 2>/dev/null || true
+sh /opt/tuxdeck/install-deps.sh /opt/tuxdeck
 mkdir -p /etc/tuxdeck
 if [ ! -f /etc/tuxdeck/key.pem ]; then
+    SAN="DNS:$(hostname)"
+    for ip in $(hostname -I 2>/dev/null); do SAN="$SAN,IP:$ip"; done
     openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$(hostname)" \
+        -addext "subjectAltName=$SAN" -keyout /etc/tuxdeck/key.pem -out /etc/tuxdeck/cert.pem 2>/dev/null \
+    || openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$(hostname)" \
         -keyout /etc/tuxdeck/key.pem -out /etc/tuxdeck/cert.pem 2>/dev/null
 fi
 chown root:tuxdeck /etc/tuxdeck/key.pem
@@ -57,6 +64,10 @@ if [ -d /run/systemd/system ]; then
     systemctl restart tuxdeck
 fi
 echo "TuxDeck installed. Open https://<server-ip>:9443"
+echo "Certificate: $(openssl x509 -in /etc/tuxdeck/cert.pem -noout -fingerprint -sha256)"
+if [ -z "$(getent group tuxdeck-users | cut -d: -f4)" ]; then
+    echo "IMPORTANT: nobody can log in yet. Allow an account with: sudo usermod -aG tuxdeck-users <username>"
+fi
 POST
 
 cat > "$ROOT/DEBIAN/prerm" <<'PRERM'
@@ -78,6 +89,7 @@ if [ "$1" = "purge" ]; then
     rm -rf /etc/tuxdeck /var/lib/tuxdeck-alerts
     deluser --system tuxdeck >/dev/null 2>&1 || true
     deluser --system tuxdeck-alerts >/dev/null 2>&1 || true
+    delgroup --system tuxdeck-users >/dev/null 2>&1 || true
 fi
 POSTRM
 chmod 755 "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/prerm" "$ROOT/DEBIAN/postrm"

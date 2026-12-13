@@ -7,12 +7,34 @@ After=tuxdeck-session.socket
 [Service]
 User=tuxdeck
 WorkingDirectory=/opt/tuxdeck
-ExecStart=/opt/tuxdeck/venv/bin/uvicorn app.server:app --host 0.0.0.0 --port 9443 --ssl-keyfile /etc/tuxdeck/key.pem --ssl-certfile /etc/tuxdeck/cert.pem
+# Settings you may change in /etc/tuxdeck/tuxdeck.env (see SECURITY.md):
+#   TUXDECK_HOST, TUXDECK_PORT, TUXDECK_IDLE_MINUTES
+Environment=TUXDECK_HOST=0.0.0.0 TUXDECK_PORT=9443
+EnvironmentFile=-/etc/tuxdeck/tuxdeck.env
+ExecStart=/opt/tuxdeck/venv/bin/uvicorn app.server:app --host ${TUXDECK_HOST} --port ${TUXDECK_PORT} \
+    --ssl-keyfile /etc/tuxdeck/key.pem --ssl-certfile /etc/tuxdeck/cert.pem \
+    --no-proxy-headers --ws-max-size 262144 --limit-concurrency 200 --timeout-keep-alive 5
 Restart=on-failure
+# This service only serves web pages, so it gets almost no rights.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

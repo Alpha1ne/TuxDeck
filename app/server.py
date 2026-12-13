@@ -1,5 +1,7 @@
 """Web server: passes the login to the PAM helper, then relays the bridge."""
 import asyncio
+import contextlib
+import ipaddress
 import json
 import logging
 import os
@@ -15,10 +17,22 @@ from . import geo
 
 BASE = Path(__file__).resolve().parent.parent
 HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
-MAX_FAILURES, WINDOW = 5, 300  # 5 failed logins per 5 minutes per address
+WINDOW = 300               # seconds that a failed login is remembered
+MAX_FAILURES = 5           # failed logins per address (an IPv6 /64 counts as one address)
+MAX_NAME_FAILURES = 20     # failed logins for one typed username, from anywhere
+MAX_CONNECTIONS = 20       # open sockets per address
+MAX_SESSIONS = 48          # logged-in sessions in all (the login socket allows 64)
+MAX_USER_SESSIONS = 6      # logged-in sessions for one account
+LOGIN_SLOTS = 12           # logins being checked at the same moment
+FIRST_MESSAGE_SECONDS = 10
+PING = '{"ping":1}'        # sent by the page while someone is using it
 
 log = logging.getLogger("uvicorn.error")
-failures = {}
+failures = {}              # address -> times of recent failed logins
+name_failures = {}         # typed username -> times of recent failed logins
+open_sockets = {}          # address -> number of open sockets
+sessions = {}              # account -> number of open sessions
+_slots = None
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -26,8 +40,14 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 @app.middleware("http")
 async def security_headers(request, call_next):
     response = await call_next(request)
-    response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; "
+        "form-action 'none'; object-src 'none'; frame-ancestors 'none'")
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = "no-cache"  # always check for a newer version after an update
     return response
 
 
@@ -36,10 +56,85 @@ def index():
     return FileResponse(BASE / "static" / "index.html")
 
 
-def recent_failures(address):
+def idle_seconds():
+    """How long a dashboard may sit untouched. TUXDECK_IDLE_MINUTES changes it; 0 turns it off."""
+    try:
+        minutes = float(os.environ.get("TUXDECK_IDLE_MINUTES", "15"))
+    except ValueError:
+        minutes = 15.0
+    return max(0.0, minutes) * 60
+
+
+def address_key(address):
+    """Who counts as one client. An IPv6 attacker owns a whole /64, so the /64 is the address."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+def recent(table, key):
+    """Number of failures still remembered for this key."""
     now = time.monotonic()
-    failures[address] = [t for t in failures.get(address, []) if now - t < WINDOW]
-    return len(failures[address])
+    times = [t for t in table.get(key, ()) if now - t < WINDOW]
+    if times:
+        table[key] = times
+    else:
+        table.pop(key, None)
+    return len(times)
+
+
+def prune(table):
+    """Forget keys whose failures have all expired, so a spray from many addresses cannot fill memory."""
+    if len(table) > 1000:
+        for key in list(table):
+            recent(table, key)
+
+
+def forget(attempt, *keys):
+    for table, key in keys:
+        if attempt in table.get(key, ()):
+            table[key].remove(attempt)
+
+
+def admit(address):
+    """Count an open socket; None when this address already has too many."""
+    key = address_key(address)
+    if open_sockets.get(key, 0) >= MAX_CONNECTIONS:
+        return None
+    open_sockets[key] = open_sockets.get(key, 0) + 1
+    return key
+
+
+def release(key):
+    open_sockets[key] -= 1
+    if open_sockets[key] <= 0:
+        del open_sockets[key]
+
+
+def open_session(user):
+    if sum(sessions.values()) >= MAX_SESSIONS or sessions.get(user, 0) >= MAX_USER_SESSIONS:
+        return False
+    sessions[user] = sessions.get(user, 0) + 1
+    return True
+
+
+def close_session(user):
+    sessions[user] -= 1
+    if sessions[user] <= 0:
+        del sessions[user]
+
+
+def slots():
+    global _slots
+    if _slots is None:  # made on first use, inside the running event loop
+        _slots = asyncio.Semaphore(LOGIN_SLOTS)
+    return _slots
 
 
 async def authenticate(ws, mode):
@@ -49,14 +144,25 @@ async def authenticate(ws, mode):
         await ws.close(code=1008)
         return None
     await ws.accept()
-    address = ws.client.host
+    address = ws.client.host if ws.client else ""
+    key = address_key(address)
     try:
-        login = json.loads(await asyncio.wait_for(ws.receive_text(), 30))
-        user, password = str(login["user"]), str(login["password"])
+        raw = await asyncio.wait_for(ws.receive_text(), FIRST_MESSAGE_SECONDS)
+        if len(raw) > 4096:
+            raise ValueError
+        login = json.loads(raw)
+        user, password = login["user"], login["password"]
+        if not isinstance(user, str) or not isinstance(password, str):
+            raise ValueError
         size = {}
         if mode == "terminal":
-            size = {"mode": "terminal", "cols": int(login["cols"]), "rows": int(login["rows"])}
-    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError, TypeError):
+            size = {"mode": "terminal", "cols": min(max(int(login["cols"]), 1), 500),
+                    "rows": min(max(int(login["rows"]), 1), 200)}
+    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError, TypeError,
+            OverflowError, RecursionError):
+        # Not a login message from our page. Close it ourselves instead of relying on the server.
+        with contextlib.suppress(RuntimeError, OSError):
+            await ws.close(code=1008)
         return None
 
     async def fail(message):
@@ -64,11 +170,25 @@ async def authenticate(ws, mode):
         await ws.close()
         return None
 
-    if recent_failures(address) >= MAX_FAILURES:
+    name = user.lower()[:64]
+    prune(failures)
+    prune(name_failures)
+    if recent(failures, key) >= MAX_FAILURES or recent(name_failures, name) >= MAX_NAME_FAILURES:
         return await fail("Too many failed logins. Wait 5 minutes.")
     # Count the attempt before checking it, so parallel guesses are limited too.
     attempt = time.monotonic()
-    failures[address].append(attempt)
+    failures.setdefault(key, []).append(attempt)
+    name_failures.setdefault(name, []).append(attempt)
+    counted = ((failures, key), (name_failures, name))
+    if not user or len(user) > 64 or len(password) > 1024:
+        log.warning("Failed login for %r from %s", user[:64], address)
+        return await fail("Wrong username or password.")
+
+    try:
+        await asyncio.wait_for(slots().acquire(), 10)
+    except asyncio.TimeoutError:
+        forget(attempt, *counted)
+        return await fail("The server is busy. Try again in a moment.")
     writer = None
     try:
         reader, writer = await asyncio.open_unix_connection(HELPER, limit=4 * 1024 * 1024)
@@ -78,16 +198,21 @@ async def authenticate(ws, mode):
         answer = json.loads(await asyncio.wait_for(reader.readline(), 40))
     except (OSError, ValueError, asyncio.TimeoutError) as error:
         log.error("Login helper failed: %s", error)
+        forget(attempt, *counted)
         if writer:
             writer.close()
         return await fail("Login service is not available.")
+    finally:
+        slots().release()
     del password, login, request
     if "error" in answer:
         writer.close()
-        log.warning("Failed login for %r from %s", user, address)
+        log.warning("Failed login for %r from %s", user[:64], address)
         return await fail(answer["error"])
-    if attempt in failures.get(address, []):
-        failures[address].remove(attempt)
+    forget(attempt, *counted)
+    if not open_session(user):
+        writer.close()
+        return await fail("Too many open sessions. Close one and try again.")
     log.info("%s by %r from %s", "Terminal opened" if mode == "terminal" else "Login", user, address)
     ws.state.user = user
     return reader, writer
@@ -101,12 +226,13 @@ async def run_until_first_ends(*coroutines):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-@app.websocket("/ws")
-async def session(ws: WebSocket):
+async def serve_dashboard(ws):
     connection = await authenticate(ws, "dashboard")
     if not connection:
         return
     reader, writer = connection
+    limit = idle_seconds()
+    last_active = time.monotonic()
 
     async def relay():
         while line := await reader.readline():
@@ -120,24 +246,39 @@ async def session(ws: WebSocket):
             await ws.send_text(line.decode(errors="replace"))
 
     async def watch_browser():
+        nonlocal last_active
         while True:
             message = await ws.receive_text()  # e.g. {"range": 7}; the bridge checks it
-            if len(message) <= 200 and "\n" not in message:
+            last_active = time.monotonic()  # the page only sends messages while someone is using it
+            if message != PING and len(message) <= 200 and "\n" not in message:
                 writer.write(message.encode() + b"\n")
                 await writer.drain()
 
-    await run_until_first_ends(relay(), watch_browser())
-    writer.close()  # the bridge exits when its connection closes
+    async def watch_idle():
+        if not limit:
+            await asyncio.Event().wait()
+        while True:
+            await asyncio.sleep(max(0.5, min(5, limit / 4)))
+            if time.monotonic() - last_active > limit:
+                log.info("Logged out %r from %s after %d minutes without use", ws.state.user, ws.client.host, limit // 60)
+                await ws.send_json({"idle": True})
+                await ws.close()
+                return
+
+    try:
+        await ws.send_json({"idle_limit": limit})
+        await run_until_first_ends(relay(), watch_browser(), watch_idle())
+    finally:
+        writer.close()  # the bridge exits when its connection closes
+        close_session(ws.state.user)
 
 
-@app.websocket("/term")
-async def terminal(ws: WebSocket):
+async def serve_terminal(ws):
     """A shell for the logged-in user. The password is asked for again every time."""
     connection = await authenticate(ws, "terminal")
     if not connection:
         return
     reader, writer = connection
-    await ws.send_json({"ok": True})
 
     async def to_browser():
         while line := await reader.readline():
@@ -152,8 +293,33 @@ async def terminal(ws: WebSocket):
             await writer.drain()
 
     try:
+        await ws.send_json({"ok": True})
         await run_until_first_ends(to_browser(), to_shell())
-    except (OSError, WebSocketDisconnect):
+    finally:
+        writer.close()  # ends the shell
+        close_session(ws.state.user)
+        log.info("Terminal closed by %r from %s", ws.state.user, ws.client.host)
+
+
+async def guarded(ws, serve):
+    """Limit the sockets one address can hold open, and keep dropped connections quiet."""
+    key = admit(ws.client.host if ws.client else "")
+    if key is None:
+        await ws.close(code=1013)
+        return
+    try:
+        await serve(ws)
+    except (WebSocketDisconnect, RuntimeError, OSError):
         pass
-    writer.close()  # ends the shell
-    log.info("Terminal closed by %r from %s", ws.state.user, ws.client.host)
+    finally:
+        release(key)
+
+
+@app.websocket("/ws")
+async def dashboard(ws: WebSocket):
+    await guarded(ws, serve_dashboard)
+
+
+@app.websocket("/term")
+async def terminal(ws: WebSocket):
+    await guarded(ws, serve_terminal)

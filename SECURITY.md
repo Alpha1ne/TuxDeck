@@ -1,0 +1,151 @@
+# Security
+
+TuxDeck is a web page that can show a server's state and, through the terminal, run commands on it.
+Treat it like SSH: anyone who can log in has a shell as that user. This page explains how it protects
+the server, what it cannot protect against, and what you should do when you run it.
+
+## Status
+
+TuxDeck has been checked with automated tests, a full test on the installed package, and an independent
+code review (AI-assisted) whose findings were fixed or are listed under [Known limitations](#known-limitations).
+**It has not had a professional security audit.** Do not put it on the open internet.
+
+## Reporting a vulnerability
+
+Please do not open a public issue with details. Use **Security > Report a vulnerability** on the
+GitHub repository (a private advisory). If that is not available, open an issue that says only that you
+have a security report, and ask for a private way to send it. Include the version (shown in the page footer),
+what you did and what happened.
+
+## What it protects, and what it does not
+
+| It is built to resist | It cannot protect against |
+|---|---|
+| Password guessing through the web page (delays, limits, lockouts) | Someone who has a valid password: they get a shell as that user, exactly as with SSH |
+| Finding out which usernames exist from the login page | A compromised server or a root account |
+| A bug in the web app giving the attacker root | Someone who can read your network traffic and whom you let ignore the certificate warning (see [HTTPS](#https-and-the-certificate)) |
+| Other websites using your open browser session | Denial of service from many machines (caps help, but this is not a hardened public service) |
+| Users changing TuxDeck's own program files | Mistakes you make in the terminal |
+
+## How the parts are separated
+
+| Part | Runs as | What it can do |
+|---|---|---|
+| Web app (`app/server.py`) | The `tuxdeck` system user, with almost no rights (list below) | Serve pages; talk to the login socket. It never sees the system password file |
+| Login helper (`app/session.py`) | `root`, started per connection by systemd | Check the password with PAM, drop to that user, then start the dashboard reader or the terminal. Standard library only, about 160 lines |
+| Dashboard reader (`app/bridge.py`) and terminal (`app/terminal.py`) | The user who logged in | Only what that user could do over SSH |
+| Alerts (`app/alerts.py`) | The `tuxdeck-alerts` user in a sandboxed service | Read the journal and open ports, send Telegram or email |
+
+The web app and the login helper only talk over `/run/tuxdeck.sock` (mode 0660, group `tuxdeck`).
+If someone finds a flaw in the web app, they can use that socket to try passwords, at about two seconds
+each, against accounts in `tuxdeck-users`. They cannot get root from it.
+
+**Why the login helper has no sandbox:** the terminal's shell runs under that service as the logged-in user.
+Sandbox options are inherited by the shell, and would break things such as `sudo`. The helper is kept
+small, and the web app, which is the exposed part, is the one that is sandboxed.
+
+## Login
+
+- **Allowed accounts:** only members of the group `tuxdeck-users` can log in (a PAM rule, so it fails closed:
+  if the group does not exist, nobody can log in). Add someone with `sudo usermod -aG tuxdeck-users <name>`.
+- **Refused accounts:** root, and accounts without a login shell (`nologin`, `false`), are never accepted.
+- **Uniform failures:** a wrong password, an unknown user, a user outside the group and a refused account all
+  give the same message after about the same delay (around two seconds), so the page does not reveal which
+  usernames exist.
+- **Limits:** 5 failures from one address in 5 minutes block that address (IPv6 is counted per /64).
+  20 failures against one username from any addresses block that username on the dashboard for 5 minutes;
+  SSH is not affected. A successful login does not clear earlier failures. Counters reset when the service restarts.
+- **Caps:** 20 open connections per address, 12 password checks at once, 48 sessions in total, 6 per user.
+- **Passwords:** sent over HTTPS to the helper, checked by PAM and discarded. They are never stored or logged.
+  The terminal asks for the password again each time you open it.
+- **Audit:** every accepted or refused login is logged with the address (`sudo journalctl -u tuxdeck -u 'tuxdeck-session@*'`).
+  The helper also sets the Linux audit login UID when the kernel allows it, so `auditd` records can name the user.
+
+## Sessions
+
+- **Idle logout:** the dashboard logs you out after **15 minutes** without use. It warns you in the last minute;
+  press any key to stay. The server enforces this, not only the page. Change it with `TUXDECK_IDLE_MINUTES`
+  (see [Settings](#settings)); `0` turns it off.
+- **Terminal:** closes after 30 minutes without typing. Everything started in it stops when it closes
+  (systemd cleans up the whole session).
+- **Turn the terminal off:** `sudo touch /etc/tuxdeck/terminal.off` (immediate; delete the file to turn it back on).
+
+## HTTPS and the certificate
+
+TuxDeck creates a self-signed certificate on install, with the host name and IP addresses in it.
+Browsers warn about it. That warning is the only thing standing between you and someone in the middle of the
+network, so **check the fingerprint once**: the installer prints a SHA-256 fingerprint, and your browser shows
+one when you click the certificate warning. If they match, it is your server.
+You can print it again with `openssl x509 -in /etc/tuxdeck/cert.pem -noout -fingerprint -sha256`.
+
+A certificate from a real authority (needs a domain name) would remove the warning. It is not built in yet.
+Behind a reverse proxy, you can use your own certificate there.
+
+The page sends a strict content policy (scripts only from TuxDeck itself, no framing, no forms), and refuses
+WebSocket connections that come from another website.
+
+## Web service restrictions
+
+The web app runs with these systemd restrictions: no new privileges, read-only system, no access to home
+folders, private `/tmp` and devices, no kernel or clock changes, no namespaces, only the network and Unix
+socket families, no capabilities, and `UMask=0077`. See `tuxdeck.service`.
+
+## Supply chain
+
+- The Python libraries are installed in a private environment owned by root. The `tuxdeck` user can read
+  the program but not change it.
+- Installation uses prebuilt packages only (`--only-binary`), so no downloaded code runs as root while building.
+- The country lookup library is source-only. It is built as the unprivileged `nobody` user and the finished
+  package is installed as root. If that fails, TuxDeck still works without countries.
+- The versions of FastAPI and uvicorn are not pinned, so they follow the newest release that supports your
+  Python. That helps you get fixes, and means you trust those projects and PyPI.
+- The terminal library (xterm.js) is included in `static/vendor` with its license.
+
+## Settings
+
+Create `/etc/tuxdeck/tuxdeck.env` (one `NAME=value` per line), then run `sudo systemctl restart tuxdeck`.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `TUXDECK_HOST` | `0.0.0.0` | Address to listen on. Use `127.0.0.1` to allow only the server itself, for example with an SSH tunnel |
+| `TUXDECK_PORT` | `9443` | Port (ports below 1024 are not possible because the service has no capabilities) |
+| `TUXDECK_IDLE_MINUTES` | `15` | Idle logout for the dashboard. `0` turns it off |
+
+## Checklist for running it
+
+1. **Limit port 9443** to your own address: in the AWS security group use **My IP**; elsewhere use a firewall
+   rule or a VPN such as Tailscale. Never `0.0.0.0/0`.
+2. **Check what else listens.** Run `sudo ss -tulpn` and look at every port that listens on `0.0.0.0` or `[::]`.
+   For example, `sudo ss -tulpn | grep :8080` shows which program uses port 8080. If you do not need it from the
+   network, stop the program or bind it to `127.0.0.1`, then also remove its rule from the AWS security group
+   (**EC2 > Security Groups > Inbound rules**) or run `sudo ufw deny 8080/tcp`.
+3. Add only the people who need it to `tuxdeck-users`, and give them strong, unique passwords.
+4. Keep SSH on keys only, and keep the server updated. The Security page lists pending updates.
+5. If you do not need the terminal, turn it off (see above).
+6. Check the certificate fingerprint the first time.
+
+## Upgrading from 0.9.x
+
+Versions before 0.10.0 let any normal account log in. Now only members of `tuxdeck-users` can.
+After you upgrade, add your existing login users, or nobody can log in:
+
+```bash
+sudo usermod -aG tuxdeck-users <username>
+```
+
+The installer offers to do this for the user you name.
+
+## Known limitations
+
+- A dashboard user in the `systemd-journal` or `adm` group can read the whole system journal, including
+  other users' messages. Only add people you trust to those groups.
+- Someone who knows a username can lock that name out of the dashboard for 5 minutes by failing 20 logins.
+  SSH is not affected.
+- Counters and sessions live in memory and reset when the web service restarts.
+- Behind a reverse proxy every visitor appears to come from the proxy's address, because forwarded-address
+  headers are not trusted. Limit access at the proxy as well.
+- The certificate is self-signed unless you put TuxDeck behind your own proxy.
+- The terminal is not recorded. Without `auditd`, commands are not audited.
+- The country lookup data is from June 2024 and covers IPv4 only.
+- Telegram or email alerts cannot reach you if the server is down or offline.
+- The login helper has not been checked by a professional.

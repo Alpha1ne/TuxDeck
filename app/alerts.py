@@ -52,8 +52,14 @@ def load_bridge():
 
 
 def clean(text, length=40):
-    """Names come from whoever connects: keep only plain printable characters."""
+    """Addresses and host names: keep only plain printable characters."""
     return re.sub(r"[^\x20-\x7e]", "?", str(text))[:length]
+
+
+def clean_name(text, length=20):
+    """Usernames come from whoever connects. Letters, digits, dot, dash and underscore only, so a
+    name can never look like a link, a command or a fake sentence in a message."""
+    return re.sub(r"[^A-Za-z0-9._-]", "?", str(text))[:length]
 
 
 # ---------------------------------------------------------------- settings
@@ -149,6 +155,8 @@ def send_email(section, subject, text):
     message["Subject"], message["From"], message["To"] = subject, section["sender"], section["to"]
     message.set_content(text)
     security = section.get("security", "starttls").lower()
+    if security not in ("starttls", "ssl", "none"):  # never fall back to plain text because of a typo
+        raise AlertError("Email: connection security must be starttls, ssl or none.")
     port = int(section.get("port", 465 if security == "ssl" else 587))
     context = ssl.create_default_context()
     try:
@@ -205,9 +213,9 @@ def find_events(now, state, ssh, ports, sudo, settings):
     elif watching_ssh:
         for row in ssh.get("sources", []):
             ip, attempts = clean(row["ip"]), row["attempts"]
-            users = ", ".join(clean(u, 20) for u in row.get("users", [])[:5])
+            users = ", ".join(clean_name(u) for u in row.get("users", [])[:5])
             if row.get("then_success") and settings["login_after_failures"]:
-                who = next((clean(s["user"], 20) for s in ssh.get("successes", []) if s["ip"] == row["ip"]), "?")
+                who = next((clean_name(s["user"]) for s in ssh.get("successes", []) if s["ip"] == row["ip"]), "?")
                 once(f"compromise:{ip}", 86400, "critical",
                      f"{ip} logged in over SSH as {who} after {attempts} failed attempts. Possible break-in: "
                      "check this account now.")
@@ -234,7 +242,7 @@ def find_events(now, state, ssh, ports, sudo, settings):
         users, newest = sudo
         state["sudo_ts"] = max(newest, state.get("sudo_ts", 0))
         if users and settings["failed_sudo"]:
-            names = ", ".join(sorted({clean(u, 20) for u in users}))
+            names = ", ".join(sorted({clean_name(u) for u in users}))
             events.append(("warning", f"{len(users)} failed sudo attempt(s) by: {names}."))
 
     state["sent"], state["last_run"] = sent, now
@@ -245,7 +253,14 @@ def format_message(host, events):
     """One message for everything found this minute."""
     critical = any(severity == "critical" for severity, _ in events)
     subject = f"[TuxDeck] {'CRITICAL' if critical else 'Alert'} on {clean(host)}"
-    lines = [f"{'CRITICAL' if severity == 'critical' else 'Warning'}: {text}" for severity, text in events]
+    # Most important first, and SSH brute force last and squeezed: a flood of attackers must never
+    # push a new open port or a failed sudo out of the message (they are marked as reported).
+    brute = [e for e in events if e[1].startswith("SSH brute force")]
+    urgent = [e for e in events if e[0] == "critical"]
+    other = [e for e in events if e not in brute and e not in urgent]
+    if len(brute) > 5:
+        brute = brute[:5] + [("warning", f"SSH brute force from {len(brute) - 5} more addresses (see the Security page).")]
+    lines = [f"{'CRITICAL' if severity == 'critical' else 'Warning'}: {text}" for severity, text in urgent + other + brute]
     if len(lines) > MAX_LINES:
         lines = lines[:MAX_LINES] + [f"...and {len(lines) - MAX_LINES} more."]
     return subject, "\n".join(lines)
@@ -343,7 +358,9 @@ def setup():
         else:
             data["telegram"] = {"token": token, "chat_id": ask("Chat ID")}
     if yes("Send alerts by email?", default=not data):
-        security = ask("Connection security (starttls, ssl or none)", "starttls").lower()
+        security = ""
+        while security not in ("starttls", "ssl", "none"):
+            security = ask("Connection security (starttls, ssl or none)", "starttls").lower()
         data["email"] = {"host": ask("SMTP server"), "port": ask("Port", "465" if security == "ssl" else "587"),
                          "security": security, "user": ask("SMTP username (blank if none)"),
                          "sender": ask("Send from (address)"), "to": ask("Send to (address)")}
