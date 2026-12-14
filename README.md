@@ -7,7 +7,7 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** version 0.11.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.12.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -32,7 +32,11 @@ Shown with sample data.
 - **Attacker globe:** a rotating 3D globe marking the countries failed logins come from (offline lookup)
 - **Alerts** by Telegram or email for brute force, a login after failures, a new open port and failed `sudo`
 - Dark control-room interface with a rotatable 3D server rack and 3D resource towers, driven by
-  live data
+  live data. Hover a rack unit for its figures; click Services, Network or Logs to open that page.
+  The rack glows amber or red when something needs attention
+- **Motion switch** in the header (also follows your system's reduce-motion setting): turns every
+  animation off and cuts the rack to a few redraws a second, for slow machines, remote desktops or battery.
+  Drawing also stops while the rack is off screen or the tab is hidden
 - Circular live gauges and graphs for CPU (per core), memory, disk, network traffic and load average
 - System details, busiest processes (command names only), service health and a "needs attention" list
 - Log in with a Linux username and password (checked by PAM, as Cockpit does); only members of the group `tuxdeck-users` are allowed
@@ -73,7 +77,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.11.0_all.deb
+sudo apt install ./tuxdeck_0.12.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -273,7 +277,7 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `app/alerts.py` | Telegram and email alerts (`tuxdeck-alerts` command) |
 | `app/geo.py` | Offline country lookup |
 | `app/inventory.py` | Finds installed tools and services (the list of known tools is `CATALOG`) |
-| `static/` | Web page (`rack.js` draws the rack, `viz.js` the charts and towers, `globe.js` the attacker globe, `terminal.js` the terminal) |
+| `static/` | Web page (`calm.js` the motion switch, `rack.js` draws the rack, `viz.js` the charts and towers, `globe.js` the attacker globe, `terminal.js` the terminal) |
 | `static/geo.js` | Generated map data for the globe (`tools/make_map_data.py`) |
 | `static/vendor/` | xterm.js terminal library (MIT) |
 | `install.sh`, `uninstall.sh` | Script-based setup and removal |

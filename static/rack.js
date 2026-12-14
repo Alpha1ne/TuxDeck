@@ -3,13 +3,14 @@
 const Rack = (() => {
   const canvas = document.getElementById("rack");
   const g = canvas.getContext("2d");
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let still = Calm.still();
+  Calm.watch(() => { still = Calm.still(); });
   const BLUE = "#35c8ff", GREEN = "#4ee6a8", RED = "#ff5d6c", AMBER = "#ffb84d", DARK = "#06101e";
   const units = ["CPU", "MEMORY", "DISK", "SERVICES", "NETWORK", "LOGS"]
     .map((name) => ({ name, value: "-", load: 0, color: BLUE, items: [] }));
   const W2 = 122, D2 = 82, HEIGHT = 52, STEP = 58, TILT = 0.34;
   const HOME = -0.52;
-  let released = 0, turn = HOME, drag = null, W = 0, H = 0, scale = 1, angle = turn, spin = 0, last = 0;
+  let interval = 33, cost = 0, touched = 0, drawn = false, released = 0, turn = HOME, drag = null, hover = -1, pointer = [0, 0], onScreen = true, W = 0, H = 0, scale = 1, angle = turn, spin = 0, last = 0;
 
   function project(x, y, z, a = angle) {
     const rx = x * Math.cos(a) - z * Math.sin(a);
@@ -60,11 +61,24 @@ const Rack = (() => {
 
   function dot(at, x, y, r, color, glow) {
     const [px, py] = at(x, y);
-    g.shadowColor = color; g.shadowBlur = glow ? 8 * scale : 0;
+    if (glow) { // a soft halo; much cheaper to draw than a blurred shadow
+      g.globalAlpha = 0.22; g.fillStyle = color;
+      g.beginPath(); g.arc(px, py, r * scale * 2.6, 0, 7); g.fill();
+      g.globalAlpha = 1;
+    }
     g.fillStyle = color;
     g.beginPath(); g.arc(px, py, r * scale, 0, 7); g.fill();
-    g.shadowBlur = 0;
   }
+
+  const tint = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+  const inside = (point, quad) => { // is the point inside this four-cornered shape?
+    let hit = false;
+    for (let i = 0, j = quad.length - 1; i < quad.length; j = i++) {
+      const [xi, yi] = quad[i], [xj, yj] = quad[j];
+      if ((yi > point[1]) !== (yj > point[1]) && point[0] < (xj - xi) * (point[1] - yi) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  };
 
   function text(at, x, y, words, size, color, weight = 600, font = "system-ui, sans-serif") {
     const [ox, oy] = at(x, y), [ex, ey] = at(x + 20, y), [ux, uy] = at(x, y + 20);
@@ -148,8 +162,10 @@ const Rack = (() => {
     },
   ];
 
+  const quads = [];
   function front(unit, index, y0, time) {
     const at = face(y0);
+    quads[index] = [at(-W2, 0), at(W2, 0), at(W2, HEIGHT), at(-W2, HEIGHT)];
     for (const x of [-W2, W2 - 10]) { // rack ears with screws
       rect(at, x, 0, 10, HEIGHT, "#34557f", "#7fb2ee");
       for (const y of [9, HEIGHT - 9]) {
@@ -202,9 +218,8 @@ const Rack = (() => {
   function posts(behind) {
     for (const [x, z] of [[-132, -94], [132, -94], [132, 94], [-132, 94]]) {
       if ((x * Math.sin(angle) + z * Math.cos(angle) > 0) !== behind) continue;
-      g.shadowColor = BLUE; g.shadowBlur = 10 * scale;
+      line([project(x, -178, z), project(x, 170, z)], "rgba(100,205,255,0.16)", 6);
       line([project(x, -178, z), project(x, 170, z)], "rgba(100,205,255,0.7)", 1.6);
-      g.shadowBlur = 0;
     }
   }
 
@@ -243,6 +258,12 @@ const Rack = (() => {
       const circle = (r) => Array.from({ length: 24 }, (_, i) =>
         top(cx + Math.cos(i / 24 * 6.283) * r, Math.sin(i / 24 * 6.283) * r));
       shape(circle(40), DARK, "#5fc8ff");
+      for (let i = 0; i < 9 && !still; i++) { // warm air rising from the exhaust fans
+        const t = ((time / 2600) + i / 9 + (cx > 0 ? 0.37 : 0)) % 1;
+        const [sx, sy] = project(cx + Math.sin(i * 7.1 + time / 900) * 16, 190 + t * 120, Math.cos(i * 4.3) * 14);
+        g.fillStyle = tint(units[0].color, 0.28 * (1 - t) * (0.4 + units[0].load / 100));
+        g.beginPath(); g.arc(sx, sy, (2 + t * 7) * scale, 0, 7); g.fill();
+      }
       for (let i = 0; i < 7; i++) {
         const a = spin + i * 0.8976;
         shape([top(cx, 0), top(cx + Math.cos(a) * 35, Math.sin(a) * 35),
@@ -260,12 +281,16 @@ const Rack = (() => {
 
   function draw(time) {
     requestAnimationFrame(draw);
-    if (time - last < 33) return; // about 30 frames a second is enough
+    // Calm mode draws a few times a second, and at full speed only while you are using the rack.
+    const wanted = still && !drag && time - touched > 1500 ? 250 : interval;
+    if (time - last < wanted || document.hidden || (!onScreen && drawn)) return; // always draw once, so it is never blank // about 30 frames a second is enough
+    const began = performance.now();
+    if (canvas.clientWidth) drawn = true;
     const elapsed = Math.min(time - last, 100);
     last = time;
     W = canvas.clientWidth; H = canvas.clientHeight;
     if (!W || !H) return;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(W * ratio) || canvas.height !== Math.round(H * ratio)) {
       canvas.width = Math.round(W * ratio);
       canvas.height = Math.round(H * ratio);
@@ -279,6 +304,12 @@ const Rack = (() => {
     if (!still) spin += elapsed * (0.003 + units[0].load * 0.00012); // fans follow CPU load
     const clock = still ? 0 : time;
     g.lineJoin = "round";
+    // A glow behind the rack that turns amber or red when something needs attention.
+    const worst = units.some((u) => u.color === RED) ? RED : units.some((u) => u.color === AMBER) ? AMBER : BLUE;
+    const breathe = still ? 0.5 : 0.5 + 0.5 * Math.sin(time / 1800);
+    const bloom = g.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.max(W, H) * 0.6);
+    bloom.addColorStop(0, tint(worst, 0.1 + 0.07 * breathe)); bloom.addColorStop(1, tint(worst, 0));
+    g.fillStyle = bloom; g.fillRect(0, 0, W, H);
     floor(clock);
     box(140, 102, -200, -178, ["#2a4d78", "#172c49", "#223f64"], "#35c8ff");
     for (const x of [-104, -34, 36, 106]) { // front vents in the plinth
@@ -295,17 +326,68 @@ const Rack = (() => {
     posts(false); // the nearer glass cabinet posts, over the panels
     const glass = [project(-132, -178, -94), project(-62, -178, -94), project(28, 170, -94), project(-42, 170, -94)];
     shape(glass, "rgba(170,220,255,0.045)");
+    if (!still) { // a slow band of light sliding across the glass door
+      const xs = glass.map((p) => p[0]), x0 = Math.min(...xs), span = Math.max(...xs) - x0;
+      const at = x0 + span * (((time / 5200) % 1.6) - 0.3);
+      const sheen = g.createLinearGradient(at - span * 0.12, 0, at + span * 0.12, 0);
+      sheen.addColorStop(0, "rgba(200,235,255,0)"); sheen.addColorStop(0.5, "rgba(200,235,255,0.09)"); sheen.addColorStop(1, "rgba(200,235,255,0)");
+      shape(glass, sheen);
+    }
     lid(clock);
+    hoverUnit();
+    // On a slow machine, draw less often so the rest of the page stays smooth: keep this drawing
+    // to about a quarter of the time, but never slower than about 10 frames a second.
+    cost = cost * 0.85 + (performance.now() - began) * 0.15;
+    interval = Math.max(33, Math.min(100, cost * 4));
   }
 
-  canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, turn }; canvas.setPointerCapture(e.pointerId); });
+  const HINT = ["Processor load", "Memory in use", "Disk used", "Services running", "Listening ports", "Recent warnings"];
+  const GO = [null, null, null, "services", "ports", "logs"];
+  function hoverUnit() {
+    if (drag || hover < 0 || !quads[hover]) return;
+    shape(quads[hover], "rgba(120,220,255,0.07)", "#9fe4ff", 1.8);
+    const u = units[hover], words = `${u.name}  ${u.value}`, sub = GO[hover] ? `${HINT[hover]} · click to open` : HINT[hover];
+    g.font = "700 13px system-ui, sans-serif";
+    const w = Math.max(g.measureText(words).width, (g.font = "11px system-ui, sans-serif", g.measureText(sub).width)) + 20;
+    const x = Math.min(pointer[0] + 16, W - w - 6), y = Math.max(6, pointer[1] - 52);
+    g.fillStyle = "rgba(6,16,32,0.94)"; g.strokeStyle = "rgba(120,190,255,0.5)"; g.lineWidth = 1;
+    g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, 42, 10); else g.rect(x, y, w, 42); g.fill(); g.stroke();
+    g.fillStyle = "#fff"; g.font = "700 13px system-ui, sans-serif"; g.fillText(words, x + 10, y + 18);
+    g.fillStyle = "#8fa6c9"; g.font = "11px system-ui, sans-serif"; g.fillText(sub, x + 10, y + 34);
+  }
+
+  // Skip all drawing while the rack is off screen.
+  if ("IntersectionObserver" in window) new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; }, { rootMargin: "240px" }).observe(canvas);
+
+  let moved = 0;
+  canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, turn }; moved = 0; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener("pointermove", (e) => {
-    if (drag) turn = Math.max(-0.85, Math.min(0.85, drag.turn - (e.clientX - drag.x) / 160));
+    const box = canvas.getBoundingClientRect();
+    pointer = [e.clientX - box.left, e.clientY - box.top];
+    touched = performance.now();
+    if (drag) {
+      moved = Math.max(moved, Math.abs(e.clientX - drag.x));
+      turn = Math.max(-0.85, Math.min(0.85, drag.turn - (e.clientX - drag.x) / 160));
+      return;
+    }
+    hover = quads.findIndex((quad) => quad && inside(pointer, quad));
+    canvas.style.cursor = hover >= 0 && GO[hover] ? "pointer" : "";
   });
-  canvas.addEventListener("pointerup", () => { drag = null; released = performance.now(); });
+  canvas.addEventListener("pointerleave", () => { hover = -1; canvas.style.cursor = ""; touched = performance.now(); });
+  canvas.addEventListener("pointerup", () => {
+    const click = drag && moved < 4 && hover >= 0 && GO[hover]; // a tap, not a turn
+    drag = null; released = performance.now();
+    if (click) document.querySelector(`nav [data-view=${GO[hover]}]`).click();
+  });
   canvas.addEventListener("pointercancel", () => { drag = null; released = performance.now(); });
   document.getElementById("reset-view").addEventListener("click", () => { turn = HOME; });
   requestAnimationFrame(draw);
 
-  return { set(index, values) { Object.assign(units[index], values); } };
+  return {
+    stats: () => ({ interval: Math.round(interval), cost: +cost.toFixed(1) }),
+    set(index, values) {
+      Object.assign(units[index], values);
+      canvas.setAttribute("aria-label", `3D view of the server. ${units.map((u) => `${u.name} ${u.value}`).join(", ")}. The same figures are listed in the panels.`);
+    },
+  };
 })();

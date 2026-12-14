@@ -89,20 +89,27 @@ function showTools() {
 
   const categories = [...new Set(list.map((t) => t.category))];
   if (toolCat && !categories.includes(toolCat)) toolCat = "";
-  $("tool-cats").replaceChildren(...["", ...categories].map((name) => {
-    const chip = element("button", name || "Every type");
-    chip.type = "button";
-    chip.classList.toggle("on", name === toolCat);
-    chip.addEventListener("click", () => { toolCat = name; showTools(); });
-    return chip;
-  }));
+  const chipKey = categories.join("|");
+  if ($("tool-cats").dataset.key !== chipKey) { // only rebuilt when the list changes, so keyboard focus stays put
+    $("tool-cats").dataset.key = chipKey;
+    $("tool-cats").replaceChildren(...["", ...categories].map((name) => {
+      const chip = element("button", name || "Every type");
+      chip.type = "button";
+      chip.dataset.cat = name;
+      chip.addEventListener("click", () => { toolCat = name; showTools(); });
+      return chip;
+    }));
+  }
+  $("tool-cats").querySelectorAll("button").forEach((chip) => chip.classList.toggle("on", chip.dataset.cat === toolCat));
 
   const text = $("tool-filter").value.trim().toLowerCase();
   const shown = list.filter((t) => (!toolState || t.status === toolState) && (!toolCat || t.category === toolCat)
     && (!text || `${t.name} ${t.description} ${t.category} ${t.package || ""}`.toLowerCase().includes(text)));
+  const focusedTool = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tool : "";
   $("tool-grid").replaceChildren(...shown.map((t) => {
     const card = element("button", undefined, `tool-card ${t.status}${t.id === toolOpen ? " open" : ""}`);
     card.type = "button";
+    card.dataset.tool = t.id;
     card.setAttribute("aria-pressed", t.id === toolOpen);
     const head = element("span", undefined, "tool-head");
     head.append(element("b", t.name), badge(TOOL_LABEL[t.status], TOOL_KIND[t.status]));
@@ -119,6 +126,10 @@ function showTools() {
     });
     return card;
   }));
+  if (focusedTool) { // the grid is rebuilt on every scan; give keyboard focus back
+    const again = [...$("tool-grid").children].find((card) => card.dataset && card.dataset.tool === focusedTool);
+    if (again) again.focus({ preventScroll: true });
+  }
   if (tools && !shown.length) $("tool-grid").append(element("p", list.length ? "No tools match." : "No known tools were found on this server.", "muted"));
 
   showToolDetail(list.find((t) => t.id === toolOpen));
@@ -492,7 +503,10 @@ function update(next) {
 
 document.querySelectorAll("nav [data-view]").forEach((button) => {
   button.addEventListener("click", () => {
-    document.querySelectorAll("nav [data-view]").forEach((b) => b.classList.toggle("on", b === button));
+    document.querySelectorAll("nav [data-view]").forEach((b) => {
+      b.classList.toggle("on", b === button);
+      if (b === button) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
     document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${button.dataset.view}`; });
     if (button.dataset.view !== "security" && secDays !== 1) setRange(1);
     drawCharts();
@@ -578,3 +592,39 @@ $("log-filter").addEventListener("input", showLogs);
 $("port").addEventListener("input", checkPort);
 $("logout").addEventListener("click", () => location.reload());
 window.addEventListener("resize", () => { if (!$("dash").hidden) drawCharts(); });
+
+// Cards lean towards the pointer. Only with a mouse, and never if motion is reduced.
+if (matchMedia("(hover: hover)").matches) {
+  let current = null, queued = null;
+  const rest = () => { if (current) { for (const v of ["--rx", "--ry"]) current.style.removeProperty(v); current = null; } };
+  document.addEventListener("pointermove", (event) => {
+    if (Calm.still()) return;
+    if (queued) { queued = event; return; }
+    queued = event;
+    requestAnimationFrame(() => {
+      const e = queued; queued = null;
+      const card = e.target.closest && e.target.closest(".orb, .tool-card, .view .tiles div");
+      if (card !== current) rest();
+      if (!card) return;
+      current = card;
+      const box = card.getBoundingClientRect(), x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+      card.style.setProperty("--ry", `${((x - 0.5) * 9).toFixed(2)}deg`);
+      card.style.setProperty("--rx", `${((0.5 - y) * 7).toFixed(2)}deg`);
+      card.style.setProperty("--mx", `${(x * 100).toFixed(0)}%`);
+      card.style.setProperty("--my", `${(y * 100).toFixed(0)}%`);
+    });
+  });
+  document.documentElement.addEventListener("mouseleave", rest);
+}
+
+// The Motion button in the header.
+(() => {
+  const button = $("calm");
+  const show = () => {
+    button.setAttribute("aria-pressed", Calm.still());
+    button.textContent = Calm.still() ? "Motion off" : "Motion on";
+  };
+  button.addEventListener("click", () => Calm.toggle());
+  Calm.watch(show);
+  Calm.apply();
+})();

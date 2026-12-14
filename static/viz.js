@@ -1,12 +1,13 @@
 // Charts and 3D resource towers, drawn on canvas with no libraries.
 const Viz = (() => {
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let still = Calm.still();
+  Calm.watch(() => { still = Calm.still(); });
 
   // Size a canvas for the screen's pixel density and clear it.
   function prepare(canvas) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return null;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2); // sharper than 2x is wasted work
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
       canvas.width = Math.round(w * ratio);
       canvas.height = Math.round(h * ratio);
@@ -62,9 +63,10 @@ const Viz = (() => {
 
   // Isometric towers that glide to each new reading.
   const canvas = document.getElementById("towers");
-  let towers = [];
+  let towers = [], dirty = true, seen = "";
   function setTowers(next) {
     towers = next.map((t, i) => ({ ...t, shown: towers[i] && towers[i].label === t.label ? towers[i].shown : 0 }));
+    dirty = true;
   }
 
   function face(g, points, color) {
@@ -85,27 +87,51 @@ const Viz = (() => {
   let last = 0;
   function drawTowers(time) {
     requestAnimationFrame(drawTowers);
-    if (time - last < 40) return;
-    last = time;
+    if (time - last < 40 || document.hidden) return;
+    // Only redraw while a tower is still gliding, or when the numbers or the canvas size changed.
+    const dims = `${canvas.clientWidth}x${canvas.clientHeight}`;
+    const moving = towers.some((t) => Math.abs(t.value - t.shown) > 0.05);
+    if (!moving && !dirty && dims === seen) return;
+    dirty = false; seen = dims; last = time;
     const c = prepare(canvas);
     if (!c || !towers.length) return;
     const { g, w, h } = c;
     const step = w / towers.length;
     const size = Math.min(22, step * 0.34);
     const room = h - 34 - size * 1.5;
+    // A glowing floor under the towers, with a faint ring of light around each one.
+    const floor = g.createLinearGradient(0, h - 42, 0, h - 8);
+    floor.addColorStop(0, "rgba(53,160,255,0)"); floor.addColorStop(1, "rgba(53,160,255,0.16)");
+    g.fillStyle = floor; g.fillRect(0, h - 42, w, 34);
     towers.forEach((t, i) => {
       t.shown += still ? t.value - t.shown : (t.value - t.shown) * 0.12;
+      if (Math.abs(t.value - t.shown) < 0.05) t.shown = t.value;
       const x = step * (i + 0.5), base = h - 20;
+      const hue = t.value >= 90 ? 355 : t.value >= 75 ? 36 : t.hue;
+      g.save(); // soft light pool on the floor
+      g.translate(x, base); g.scale(1, 0.42);
+      const pool = g.createRadialGradient(0, 0, 0, 0, 0, size * 2.3);
+      pool.addColorStop(0, `hsla(${hue} 90% 60% / 0.38)`); pool.addColorStop(1, `hsla(${hue} 90% 60% / 0)`);
+      g.fillStyle = pool; g.beginPath(); g.arc(0, 0, size * 2.3, 0, 7); g.fill();
+      g.restore();
       g.globalAlpha = 0.18;
       prism(g, x, base, size, room, 205); // glass outline of 100%
       g.globalAlpha = 1;
-      const hue = t.value >= 90 ? 355 : t.value >= 75 ? 36 : t.hue;
-      prism(g, x, base, size, 3 + room * t.shown / 100, hue);
+      const tall = 3 + room * t.shown / 100;
+      g.save(); // a faint reflection in the floor
+      g.globalAlpha = 0.14; g.translate(0, base * 2); g.scale(1, -1);
+      prism(g, x, base, size, Math.min(tall, 26), hue);
+      g.restore();
+      prism(g, x, base, size, tall, hue);
       g.textAlign = "center";
       g.fillStyle = "#8fa6c9"; g.font = "10px system-ui, sans-serif";
       if (towers.length <= 10 || i % 2 === 0) g.fillText(t.label, x, h - 5);
       g.fillStyle = "#fff"; g.font = "600 11px system-ui, sans-serif";
       if (towers.length <= 8) g.fillText(`${Math.round(t.value)}%`, x, base - 3 - room * t.shown / 100 - size * 1.2);
+      if (t.value >= 75) { // a warning halo on the top of a tower that is getting full
+        g.strokeStyle = `hsla(${hue} 100% 65% / 0.55)`; g.lineWidth = 1.5;
+        g.beginPath(); g.ellipse(x, base - tall - size, size * 1.15, size * 0.58, 0, 0, 7); g.stroke();
+      }
       g.textAlign = "left";
     });
   }

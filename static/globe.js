@@ -3,7 +3,8 @@
 const Globe = (() => {
   const canvas = document.getElementById("globe");
   if (!canvas || typeof GEO === "undefined") return { set() {} };
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let still = Calm.still();
+  Calm.watch(() => { still = Calm.still(); });
   const RAD = Math.PI / 180, RED = "#ff5d6c";
 
   // Land dots, stored once as longitude and latitude values.
@@ -109,7 +110,7 @@ const Globe = (() => {
   let last = 0;
   function frame(time) {
     requestAnimationFrame(frame);
-    if (document.hidden || time - last < 32) return;
+    if (document.hidden || !canvas.offsetParent || time - last < 32) return;
     const dt = Math.min(0.1, (time - last) / 1000);
     last = time;
     if (!drag && !still) {

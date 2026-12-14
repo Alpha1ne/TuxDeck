@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#050d1c">
+<meta name="color-scheme" content="dark">
 <title>TuxDeck</title>
 <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 <link rel="stylesheet" href="/static/vendor/xterm.css">
@@ -23,7 +25,7 @@
   <div id="idle-banner" role="alert" hidden></div>
   <nav>
     <div class="brand"><img class="logo" src="/static/logo.svg" alt="" width="40" height="40"><b>TuxDeck</b></div>
-    <button data-view="overview" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg>Overview</button>
+    <button data-view="overview" class="on" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg>Overview</button>
     <button data-view="services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg>Services<em id="badge-services"></em></button>
     <button data-view="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg>Security<em id="badge-security"></em></button>
     <button data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>Tools<em id="badge-tools"></em></button>
@@ -38,6 +40,7 @@
       <div><h1 id="host"></h1><span id="subtitle" class="muted"></span></div>
       <div class="status">
         <span class="live"><i></i>Live <span id="updated" class="muted"></span></span>
+        <button id="calm" type="button" class="pill" aria-pressed="false" title="Turn animations off to save CPU and battery">Motion on</button>
         <span id="health" class="pill"></span>
       </div>
     </header>
@@ -311,9 +314,10 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.11.0</footer>
+    <footer class="muted">TuxDeck 0.12.0</footer>
   </main>
 </div>
+<script src="/static/calm.js"></script>
 <script src="/static/rack.js"></script>
 <script src="/static/viz.js"></script>
 <script src="/static/geo.js"></script>
