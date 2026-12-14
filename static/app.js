@@ -61,14 +61,23 @@ function showServices() {
   set("badge-services", count.failed || "");
 
   const total = services.length || 1;
+  [...$("ribbon").children].forEach((seg, i) => {
+    const value = [count.running, count.exited, count.inactive, count.failed][i];
+    seg.style.flexGrow = value;
+    seg.hidden = !value;
+    seg.title = `${[ "Running", "Completed", "Inactive", "Failed" ][i]}: ${value}`;
+  });
   const a = 100 * count.running / total, b = a + 100 * count.exited / total, c = b + 100 * count.inactive / total;
   $("donut").style.background = `conic-gradient(${GREEN} ${a}%, ${BLUE} 0 ${b}%, #3a4d6b 0 ${c}%, ${RED} 0)`;
 
   const shown = services.filter((s) => (!serviceState || kindOf(s) === serviceState)
     && `${s.name} ${s.description || ""}`.toLowerCase().includes(wanted));
   const label = { running: "Running", exited: "Completed", inactive: "Inactive", failed: "Failed" };
-  fillTable("services", shown.map((s) => [element("b", s.name.replace(/\.service$/, "")),
-    s.description || "", badge(label[kindOf(s)], kindOf(s))]), "No matching services");
+  fillTable("services", shown.map((s) => {
+    const name = element("b", s.name.replace(/\.service$/, ""), "svc");
+    name.prepend(element("i", "", `led ${kindOf(s)}`));
+    return [name, s.description || "", badge(label[kindOf(s)], kindOf(s))];
+  }), "No matching services");
 }
 
 const TOOL_KIND = { running: "running", failed: "failed", stopped: "inactive", installed: "exited" };
@@ -390,7 +399,7 @@ function showLogs() {
   const shown = logs.filter((line) => line.toLowerCase().includes(wanted)).reverse();
   set("log-count", `${shown.length} of ${logs.length} entries, newest first`);
   $("logs").replaceChildren(...(shown.length ? shown : ["No matching warnings or errors"]).map((line) =>
-    element("div", line, /error|fail|denied|critical/i.test(line) ? "line error" : "line")));
+    element("div", line, /error|fail|denied|critical/i.test(line) ? "line error" : /warn/i.test(line) ? "line warn" : "line")));
 }
 
 function showSystem(info) {
@@ -536,6 +545,9 @@ document.querySelectorAll("#chips button").forEach((chip) => {
 
 $("login").addEventListener("submit", (event) => {
   event.preventDefault();
+  if ($("go").disabled) return; // one attempt at a time
+  $("go").disabled = true; $("go").textContent = "Logging in...";
+  const ready = () => { $("go").disabled = false; $("go").textContent = "Log in"; };
   if (socket) socket.close();
   let failed = false, idled = false;
   idleLimit = 0; lastInput = Date.now(); lastPing = 0;
@@ -549,12 +561,13 @@ $("login").addEventListener("submit", (event) => {
   };
   ws.onmessage = (message) => {
     const reading = JSON.parse(message.data);
-    if (reading.error) { failed = true; set("message", reading.error); return; }
+    if (reading.error) { failed = true; set("message", reading.error); ready(); return; }
     if (reading.idle_limit !== undefined) { idleLimit = reading.idle_limit; lastInput = Date.now(); return; }
     if (reading.idle) { idled = true; return; }
     update(reading);
   };
   ws.onclose = () => {
+    if (ws === socket) ready();
     if (ws !== socket || failed) return;
     TermPanel.close();
     $("dash").hidden = true;
@@ -603,7 +616,7 @@ if (matchMedia("(hover: hover)").matches) {
     queued = event;
     requestAnimationFrame(() => {
       const e = queued; queued = null;
-      const card = e.target.closest && e.target.closest(".orb, .tool-card, .view .tiles div");
+      const card = e.target.closest && e.target.closest(".orb, .tool-card, .view .tiles div, #login .card");
       if (card !== current) rest();
       if (!card) return;
       current = card;
@@ -627,4 +640,23 @@ if (matchMedia("(hover: hover)").matches) {
   button.addEventListener("click", () => Calm.toggle());
   Calm.watch(show);
   Calm.apply();
+})();
+
+// Login form helpers: show or hide the password, and warn when Caps Lock is on.
+(() => {
+  const password = $("password"), peek = $("peek");
+  peek.addEventListener("click", () => {
+    const hidden = password.type === "password";
+    password.type = hidden ? "text" : "password";
+    peek.textContent = hidden ? "Hide" : "Show";
+    peek.setAttribute("aria-pressed", hidden);
+    peek.setAttribute("aria-label", hidden ? "Hide password" : "Show password");
+    password.focus();
+  });
+  const caps = (event) => { $("caps").hidden = !(event.getModifierState && event.getModifierState("CapsLock")); };
+  password.addEventListener("keydown", caps);
+  password.addEventListener("keyup", caps);
+  password.addEventListener("blur", () => { $("caps").hidden = true; });
+  $("login").addEventListener("submit", () => { password.type = "password"; peek.textContent = "Show"; });
+  $("user").focus();
 })();

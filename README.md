@@ -5,14 +5,17 @@
 </p>
 
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
-account and watch the server's health from a browser.
+account, then monitor the server, check its security, see which tools and services run on it, and
+open a terminal, all from a browser. See the [changelog](CHANGELOG.md) for what changed in each version.
 
-> **Status:** version 0.12.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.13.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
 
 Shown with sample data.
+
+![Login page](docs/login.png)
 
 ![Overview with the 3D server rack](docs/overview.png)
 
@@ -24,33 +27,45 @@ Shown with sample data.
 
 ## Features
 
-- **Security panel:** failed SSH attempts by source address, successful logins and who is logged
-  in now, with brute-force flags mapped to MITRE ATT&CK
-- **Server hygiene checks:** pending security updates, firewall, fail2ban, SSH root and password login,
-  who has admin rights and account safety, each marked fix, review, info or OK
-- **History for 24 hours, 7 days or 30 days**, with CSV and JSON export for reports
-- **Attacker globe:** a rotating 3D globe marking the countries failed logins come from (offline lookup)
-- **Alerts** by Telegram or email for brute force, a login after failures, a new open port and failed `sudo`
-- Dark control-room interface with a rotatable 3D server rack and 3D resource towers, driven by
-  live data. Hover a rack unit for its figures; click Services, Network or Logs to open that page.
-  The rack glows amber or red when something needs attention
-- **Motion switch** in the header (also follows your system's reduce-motion setting): turns every
-  animation off and cuts the rack to a few redraws a second, for slow machines, remote desktops or battery.
-  Drawing also stops while the rack is off screen or the tab is hidden
+**Monitor**
 - Circular live gauges and graphs for CPU (per core), memory, disk, network traffic and load average
+- A rotatable 3D server rack and 3D resource towers driven by live data. Hover a rack unit for its
+  figures, click Services, Network or Logs to open that page. The rack glows amber or red when
+  something needs attention
 - System details, busiest processes (command names only), service health and a "needs attention" list
-- Log in with a Linux username and password (checked by PAM, as Cockpit does); only members of the group `tuxdeck-users` are allowed
-- Automatic logout after 15 idle minutes (changeable), with a warning before it happens
-- systemd service list with search, status filters and descriptions; failed services are listed first
-- **Tools and services page:** finds about 75 well-known tools (Docker, Jenkins, Ansible, Terraform, nginx,
-  databases, monitoring, security tools, languages and more) and shows each one's status, version, service
-  details, the ports it uses and how TuxDeck knows it is there. Docker containers are listed when your account
-  may see them. A second table lists software that people installed on purpose (apt history and snaps)
+- systemd services with a health ribbon, a status light on every row, search and status filters;
+  failed services come first
 - Listening TCP and UDP ports as a port map and table, with a check for whether a port number is free
-- Recent warnings and errors from the journal, with search
+- Recent warnings and errors from the journal on a dark glass screen, colour-coded by severity, with search
+
+**Tools and services**
+- Finds about 75 well-known tools (Docker, Jenkins, Ansible, Terraform, nginx, databases, monitoring and
+  security tools, languages and more) and shows each one's status, version, service details, the ports it
+  uses and how TuxDeck knows it is there. Docker containers are listed when your account may see them
+- A second table lists software that people installed on purpose (apt history and snaps)
+
+**Security**
+- Failed SSH attempts by source address, successful logins and who is logged in now, with brute-force
+  flags mapped to MITRE ATT&CK
+- Server hygiene checks: pending security updates, firewall, fail2ban, SSH root and password login, who has
+  admin rights and account safety, each marked fix, review, info or OK
+- History for 24 hours, 7 days or 30 days, with CSV and JSON export for reports
+- A rotating 3D globe marking the countries failed logins come from (offline lookup)
+- Alerts by Telegram or email for brute force, a login after failures, a new open port and failed `sudo`
+
+**Access and safety**
+- Log in with a Linux username and password (checked by PAM, as Cockpit does); only members of the group
+  `tuxdeck-users` are allowed, and root is refused. The login page has a show/hide button, a Caps Lock
+  warning and a busy state
+- Automatic logout after 15 idle minutes (changeable), with a warning before it happens
 - **Web terminal:** a login shell as your own Linux user, in the browser (password asked again each time)
-- HTTPS with a certificate generated on each install
-- No database
+- HTTPS with a certificate generated on each install, and no database
+
+**Interface**
+- Dark control-room design, with a login page, tilting cards and glowing status lights
+- **Motion switch** in the header (it also follows your system's reduce-motion setting): turns every
+  animation off and cuts the rack to a few redraws a second, for slow machines, remote desktops or
+  battery. Drawing also stops while the rack is off screen or the tab is hidden
 
 ## Requirements
 
@@ -77,7 +92,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.12.0_all.deb
+sudo apt install ./tuxdeck_0.13.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -110,6 +125,9 @@ If a firewall is active, allow port `9443/tcp` from your own network only.
 | Restart | `sudo systemctl restart tuxdeck` |
 | View TuxDeck's logs | `sudo journalctl -u tuxdeck` |
 | Allow another user | `sudo usermod -aG tuxdeck-users <username>` |
+
+Tips: the **Tools** page lists what is installed and running, the **Security** page shows login attempts,
+and the **Motion on** button in the header turns animations off if the Overview feels heavy.
 
 Settings (listen address, port, idle logout) go in `/etc/tuxdeck/tuxdeck.env`; see [SECURITY.md](SECURITY.md#settings).
 
@@ -284,6 +302,7 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `packaging/install-deps.sh` | Builds the private Python environment (used by both install methods) |
 | `requirements.txt`, `requirements-geo.txt` | Python libraries; the second one (country lookup) is optional |
 | `SECURITY.md` | Threat model, controls, settings, hardening checklist, known limits |
+| `CHANGELOG.md` | What changed in each version |
 | `tuxdeck*.service`, `tuxdeck-session.socket`, `tuxdeck-alerts.timer` | systemd units |
 | `packaging/build-deb.sh` | Builds the `.deb` package |
 
@@ -315,6 +334,8 @@ Update later with `sudo apt update && sudo apt upgrade`.
 
 - Publish the APT repository
 - Start, stop and restart for approved services
+- Two-factor login
+- A trusted HTTPS certificate (needs a domain name)
 - Offline IPv6 country lookup
 
 ## License

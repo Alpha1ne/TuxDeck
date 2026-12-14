@@ -1,0 +1,48 @@
+# Changelog
+
+## 0.13.0
+- New login page: glass card over a floor grid, show/hide password, Caps Lock warning, busy state
+- Services: health ribbon and a status light on every row
+- Logs: dark glass screen with colour-coded severity bars
+
+## 0.12.0
+- 3D rack: glow that follows status, light sweep, rising warm air, hover tooltips, click to open a page
+- Towers: floor light and reflections; cards tilt towards the pointer
+- Faster: no more full-page repaint from the live dot, drawing stops off screen, pixel ratio capped
+- Motion switch in the header, accessibility fixes (current page, keyboard focus kept)
+
+## 0.11.0
+- Tools page: finds about 75 known tools with status, version, services, ports and Docker containers
+- "Software added by people" table from the apt history and snaps
+
+## 0.10.0
+- Only members of `tuxdeck-users` can log in; uniform login errors; tighter limits and service sandboxing
+- Idle auto-logout, `SECURITY.md`, safer installer (prebuilt packages only)
+
+## 0.9.0
+- Server hygiene checks, 7 and 30 day history with CSV and JSON export, attacker globe
+- Telegram and email alerts
+
+## 0.8.0
+- Web terminal as your own Linux user
+
+## 0.7.x
+- Redesigned dashboard: gauges, towers, system details, processes, open circular style on every page
+
+## 0.6.0
+- Security panel (failed and successful SSH logins, MITRE ATT&CK T1110 and T1078), license, screenshots, tests
+
+## 0.5.x
+- Detailed 3D rack, installer creates the login user, new logo
+
+## 0.4.0
+- 3D control-room design
+
+## 0.3.0
+- Ports page with a port check
+
+## 0.2.0
+- PAM login, as Cockpit does
+
+## 0.1.0
+- First version: login, live CPU, memory and disk, services and warnings

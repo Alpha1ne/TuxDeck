@@ -11,14 +11,21 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<form id="login" class="panel">
-  <img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="84" height="84">
-  <h1>TuxDeck</h1>
-  <p class="muted">Server control deck</p>
-  <input id="user" placeholder="Linux username" autocomplete="username" required>
-  <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
-  <button>Log in</button>
-  <p id="message" role="alert"></p>
+<form id="login">
+  <div class="card panel">
+    <div class="emblem"><img class="logo" src="/static/logo.svg" alt="TuxDeck logo" width="84" height="84"></div>
+    <h1>TuxDeck</h1>
+    <p class="muted">Server control deck</p>
+    <input id="user" placeholder="Linux username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <div class="field">
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button type="button" id="peek" aria-label="Show password" aria-pressed="false">Show</button>
+    </div>
+    <p id="caps" class="warn-text" hidden>Caps Lock is on</p>
+    <button id="go">Log in</button>
+    <p id="message" role="alert"></p>
+    <p class="fine muted">Sign in with your Linux account. This page is encrypted with HTTPS.</p>
+  </div>
 </form>
 
 <div id="dash" hidden>
@@ -142,6 +149,9 @@
         <div><b id="t-failed">-</b><span>Failed</span></div>
       </div>
       <div class="panel">
+        <div id="ribbon" class="ribbon" role="img" aria-label="Share of services that are running, completed, inactive or failed">
+          <i class="seg run"></i><i class="seg done"></i><i class="seg idle"></i><i class="seg bad"></i>
+        </div>
         <div class="toolbar">
           <input id="filter" placeholder="Search services">
           <div class="chips" id="chips">
@@ -314,7 +324,7 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.12.0</footer>
+    <footer class="muted">TuxDeck 0.13.0</footer>
   </main>
 </div>
 <script src="/static/calm.js"></script>

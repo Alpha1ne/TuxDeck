@@ -20,10 +20,6 @@ input, button { font: inherit; color: inherit; padding: 9px 13px; border-radius:
 button { cursor: pointer; }
 input:focus-visible, button:focus-visible { outline: 2px solid #35c8ff; outline-offset: 2px; }
 .logo { border-radius: 11px; border: 1px solid rgba(95, 160, 255, 0.35); }
-#login { max-width: 340px; margin: 12vh auto; display: grid; gap: 12px; text-align: center; padding: 22px; }
-#login .logo { margin: auto; border-radius: 20px; }
-#login p { margin: 0; }
-#login button { background: linear-gradient(135deg, #2a9df4, #4a63ff); border: 0; }
 
 #dash { display: grid; grid-template-columns: 188px minmax(0, 1fr); min-height: 100vh; }
 nav { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 16px 12px;
@@ -329,3 +325,62 @@ html.calm { scroll-behavior: auto; }
 html.calm .orb, html.calm .tool-card, html.calm .view .tiles div { transform: none; }
 #calm { background: transparent; color: #9fb2d1; font-size: 12px; padding: 5px 12px; cursor: pointer; }
 #calm[aria-pressed="true"] { color: #ffb84d; }
+
+/* Login: a glass card floating above a glowing floor grid */
+#login { position: relative; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; overflow: hidden; isolation: isolate; }
+#login::before { content: ""; position: absolute; left: -40%; right: -40%; bottom: 0; height: 80%; z-index: -1;
+  background: repeating-linear-gradient(90deg, rgba(53, 200, 255, 0.4) 0 1px, transparent 1px 70px),
+    repeating-linear-gradient(0deg, rgba(53, 200, 255, 0.4) 0 1px, transparent 1px 70px);
+  transform: perspective(380px) rotateX(58deg); transform-origin: 50% 100%;
+  -webkit-mask: linear-gradient(0deg, #000 25%, transparent 96%); mask: linear-gradient(0deg, #000 25%, transparent 96%); }
+#login::after { content: ""; position: absolute; width: 760px; height: 760px; max-width: 120vw; left: 50%; top: 42%; z-index: -1;
+  transform: translate(-50%, -50%); background: radial-gradient(circle, rgba(37, 99, 217, 0.34), rgba(37, 99, 217, 0) 62%); }
+#login .card { width: min(360px, 100%); display: grid; gap: 12px; text-align: center; padding: 26px 24px 20px; border-radius: 26px;
+  background: linear-gradient(160deg, rgba(22, 44, 80, 0.82), rgba(8, 18, 36, 0.9)); border: 1px solid rgba(120, 180, 255, 0.28);
+  box-shadow: 0 30px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(53, 200, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 0.16s ease-out; animation: rise 0.5s ease-out; }
+#login p { margin: 0; }
+#login h1 { margin: 0; font-size: 26px; letter-spacing: 0.5px; }
+#login .emblem { margin: -6px auto 2px; width: 96px; height: 96px; display: grid; place-items: center; border-radius: 50%;
+  background: radial-gradient(circle, rgba(53, 200, 255, 0.22), transparent 70%); animation: float 5s ease-in-out infinite; }
+#login .logo { border-radius: 20px; box-shadow: 0 14px 26px rgba(0, 0, 0, 0.5), 0 0 24px rgba(53, 200, 255, 0.35); }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+#login input { border-radius: 99px; padding: 11px 16px; }
+#login .field { position: relative; display: grid; }
+#login .field input { padding-right: 64px; }
+#login #peek { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); padding: 5px 12px; font-size: 12px;
+  border-radius: 99px; background: rgba(95, 160, 255, 0.14); border: 0; color: #b9d2f5; cursor: pointer; }
+#login #peek:active { transform: translateY(-50%) scale(0.96); }
+#login #go { background: linear-gradient(135deg, #2a9df4, #4a63ff); border: 0; border-radius: 99px; padding: 12px; font-weight: 600;
+  box-shadow: 0 10px 22px rgba(42, 120, 244, 0.35); }
+#login #go:disabled { opacity: 0.7; cursor: progress; }
+#login .warn-text { color: #ffb84d; font-size: 12px; }
+#login #message { min-height: 1.3em; font-size: 13px; color: #ff8a95; }
+#login .fine { font-size: 11px; line-height: 1.4; }
+html.calm #login .card, html.calm #login .emblem { animation: none; transform: none; }
+@media (prefers-reduced-motion: reduce) { #login .card, #login .emblem { animation: none; transform: none; } }
+@media (max-width: 480px) { #login::before { height: 46%; } }
+
+/* Services: a solid health ribbon and a status light on every row */
+.ribbon { display: flex; gap: 4px; height: 16px; margin-bottom: 16px; }
+.ribbon .seg { flex-basis: 0; min-width: 12px; border-radius: 10px; transition: flex-grow 0.5s ease; }
+.ribbon .seg[hidden] { display: none; }
+.ribbon .run { background: linear-gradient(#6af2bd, #2fae7e); box-shadow: 0 5px 0 #17674a, 0 8px 14px rgba(78, 230, 168, 0.22); }
+.ribbon .done { background: linear-gradient(#6fdcff, #2493c4); box-shadow: 0 5px 0 #145a79, 0 8px 14px rgba(53, 200, 255, 0.2); }
+.ribbon .idle { background: linear-gradient(#6c819f, #43556f); box-shadow: 0 5px 0 #26323f; }
+.ribbon .bad { background: linear-gradient(#ff8c97, #d83a4b); box-shadow: 0 5px 0 #8a1f2c, 0 8px 14px rgba(255, 93, 108, 0.3); }
+.svc { display: inline-flex; align-items: center; gap: 10px; }
+.led { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #4b5d78; box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.5); }
+.led.running { background: #4ee6a8; box-shadow: 0 0 0 3px rgba(78, 230, 168, 0.16), 0 0 10px #4ee6a8; }
+.led.exited { background: #35c8ff; box-shadow: 0 0 0 3px rgba(53, 200, 255, 0.14), 0 0 8px #35c8ff; }
+.led.failed { background: #ff5d6c; box-shadow: 0 0 0 3px rgba(255, 93, 108, 0.2), 0 0 12px #ff5d6c; }
+
+/* Logs: a dark glass screen with a coloured bar for each severity */
+#logs.logs { position: relative; padding: 12px 10px; border-radius: 20px; max-height: 62vh;
+  background: linear-gradient(180deg, rgba(3, 12, 10, 0.92), rgba(4, 10, 20, 0.95));
+  border: 1px solid rgba(120, 190, 255, 0.22); box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 30px rgba(0, 0, 0, 0.35);
+  background-image: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px); }
+#logs .line { border-radius: 8px; padding: 5px 12px; margin: 3px 0; border-left: 3px solid #4a5f80; color: #cfe0f7; background: none; }
+#logs .line:hover { background: rgba(120, 170, 255, 0.07); }
+#logs .line.warn { border-left-color: #ffb84d; color: #ffd9a0; background: linear-gradient(90deg, rgba(255, 184, 77, 0.12), transparent 40%); }
+#logs .line.error { border-left-color: #ff5d6c; color: #ffb3bb; background: linear-gradient(90deg, rgba(255, 93, 108, 0.2), transparent 45%); }
