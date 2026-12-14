@@ -7,6 +7,7 @@ const USUAL = { 22: "SSH", 25: "SMTP", 53: "DNS", 67: "DHCP server", 68: "DHCP c
   9443: "TuxDeck", 27017: "MongoDB" };
 
 let socket, data = {}, services = [], ports = null, security = null, logs = [], serviceState = "";
+let tools = null, toolState = "", toolCat = "", toolOpen = "";
 let secDays = 1, ssh24 = null; // ssh24 keeps the last 24 hour reading for the Overview page
 const PERIOD = { 1: "24 hours", 7: "7 days", 30: "30 days" };
 const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
@@ -68,6 +69,124 @@ function showServices() {
   const label = { running: "Running", exited: "Completed", inactive: "Inactive", failed: "Failed" };
   fillTable("services", shown.map((s) => [element("b", s.name.replace(/\.service$/, "")),
     s.description || "", badge(label[kindOf(s)], kindOf(s))]), "No matching services");
+}
+
+const TOOL_KIND = { running: "running", failed: "failed", stopped: "inactive", installed: "exited" };
+const TOOL_LABEL = { running: "Running", failed: "Failed", stopped: "Stopped", installed: "Installed" };
+const detail = (label, value) => (value === undefined || value === null || value === "" ? null
+  : [element("b", label), value]);
+
+function showTools() {
+  const list = tools ? tools.tools : [];
+  const count = (status) => list.filter((t) => t.status === status).length;
+  const portCount = new Set(list.flatMap((t) => t.ports.map((p) => p.port))).size;
+  set("tl-total", tools ? list.length : "-");
+  set("tl-running", tools ? count("running") : "-");
+  set("tl-stopped", tools ? count("stopped") + count("failed") : "-");
+  set("tl-ports", tools ? portCount : "-");
+  set("badge-tools", tools && count("failed") ? count("failed") : "");
+  $("tool-wait").hidden = !!tools;
+
+  const categories = [...new Set(list.map((t) => t.category))];
+  if (toolCat && !categories.includes(toolCat)) toolCat = "";
+  $("tool-cats").replaceChildren(...["", ...categories].map((name) => {
+    const chip = element("button", name || "Every type");
+    chip.type = "button";
+    chip.classList.toggle("on", name === toolCat);
+    chip.addEventListener("click", () => { toolCat = name; showTools(); });
+    return chip;
+  }));
+
+  const text = $("tool-filter").value.trim().toLowerCase();
+  const shown = list.filter((t) => (!toolState || t.status === toolState) && (!toolCat || t.category === toolCat)
+    && (!text || `${t.name} ${t.description} ${t.category} ${t.package || ""}`.toLowerCase().includes(text)));
+  $("tool-grid").replaceChildren(...shown.map((t) => {
+    const card = element("button", undefined, `tool-card ${t.status}${t.id === toolOpen ? " open" : ""}`);
+    card.type = "button";
+    card.setAttribute("aria-pressed", t.id === toolOpen);
+    const head = element("span", undefined, "tool-head");
+    head.append(element("b", t.name), badge(TOOL_LABEL[t.status], TOOL_KIND[t.status]));
+    card.append(head, element("small", t.version ? `Version ${t.version}` : "Version unknown", "tool-version"),
+      element("span", t.description, "tool-about"));
+    const pills = element("span", undefined, "pills");
+    for (const p of t.ports) pills.append(element("i", `${p.port}/${p.protocol.toLowerCase()}`, p.scope === "network" ? "pill open" : "pill"));
+    if (!t.ports.length) pills.append(element("i", t.status === "running" ? "no usual port found" : "no ports", "pill none"));
+    card.append(pills);
+    card.addEventListener("click", () => {
+      toolOpen = toolOpen === t.id ? "" : t.id;
+      showTools();
+      if (toolOpen) $("tool-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    return card;
+  }));
+  if (tools && !shown.length) $("tool-grid").append(element("p", list.length ? "No tools match." : "No known tools were found on this server.", "muted"));
+
+  showToolDetail(list.find((t) => t.id === toolOpen));
+  const rows = tools ? tools.added : [];
+  fillTable("added", rows.map((a) => [element("b", a.name), a.version || "-", a.source, a.date || "-", a.by || "-",
+    element("code", a.command || "-")]), tools ? "Nothing was added by hand that TuxDeck can see" : "Scanning...");
+  set("tool-notes", tools && tools.notes.length ? tools.notes.join(" ") : "");
+}
+
+function showToolDetail(tool) {
+  const box = $("tool-detail");
+  box.hidden = !tool;
+  if (!tool) return;
+  const table = element("table", undefined, "kv");
+  const add = (pair) => {
+    if (!pair) return;
+    const row = element("tr");
+    const key = element("th", pair[0].textContent);
+    const cell = element("td");
+    cell.append(pair[1] instanceof Node ? pair[1] : String(pair[1]));
+    row.append(key, cell);
+    table.append(row);
+  };
+  add(detail("Status", badge(TOOL_LABEL[tool.status], TOOL_KIND[tool.status])));
+  add(detail("Type", tool.category));
+  add(detail("Version", tool.version));
+  add(detail("Installed as", tool.package ? `apt package ${tool.package}` : tool.snap ? `snap ${tool.snap}` : null));
+  add(detail("Program", tool.path));
+  add(detail("Starts at boot", tool.enabled ? (tool.enabled === "enabled" ? "Yes" : tool.enabled) : null));
+  for (const u of tool.units) {
+    const bits = [`${u.active}${u.sub ? ` (${u.sub})` : ""}`];
+    if (u.since) bits.push(`since ${u.since}`);
+    if (u.pid) bits.push(`pid ${u.pid}`);
+    if (u.memory_mb !== null && u.memory_mb !== undefined) bits.push(`${u.memory_mb} MB memory`);
+    if (u.restarts) bits.push(`restarted ${u.restarts}x`);
+    add(detail(`Service ${u.name}`, bits.join(" · ")));
+  }
+  const ports = element("span");
+  for (const p of tool.ports) {
+    ports.append(element("i", `${p.port}/${p.protocol.toLowerCase()} ${p.scope === "network" ? "network" : "this server only"}`,
+      p.scope === "network" ? "pill open" : "pill"), " ");
+  }
+  add(tool.ports.length ? detail("Listening ports", ports) : null);
+  add(detail("How TuxDeck knows", tool.evidence.join("; ")));
+
+  const parts = [element("h2", tool.name), element("p", tool.description, "muted"), table];
+  if (tool.ports.length) {
+    parts.push(element("p", "Ports are matched by the tool's usual port numbers while it is running, so another program on the same port would look the same.", "muted"));
+  }
+  if (tool.containers) {
+    const body = element("tbody");
+    for (const c of tool.containers) {
+      const row = element("tr");
+      for (const value of [c.name, c.image, c.status, c.ports || "-"]) row.append(element("td", value));
+      body.append(row);
+    }
+    const head = element("thead");
+    const headRow = element("tr");
+    for (const name of ["Container", "Image", "Status", "Ports"]) headRow.append(element("th", name));
+    head.append(headRow);
+    const containers = element("table");
+    containers.append(head, body);
+    parts.push(element("h3", `Containers (${tool.containers.length})`));
+    parts.push(tool.containers.length ? element("div", undefined, "scroll") : element("p", "No containers.", "muted"));
+    if (tool.containers.length) parts[parts.length - 1].append(containers);
+  }
+  if (tool.note) parts.push(element("p", tool.note, "muted"));
+  box.replaceChildren(...parts);
 }
 
 function showPorts() {
@@ -364,6 +483,7 @@ function update(next) {
   }
   if (data.services) { services = data.services; showServices(); }
   if (data.ports !== undefined) { ports = data.ports; showPorts(); }
+  if (data.tools) { tools = data.tools; showTools(); }
   if (data.security) { security = data.security; showSecurity(); }
   if (data.logs) { logs = data.logs.filter((line) => !line.startsWith("--")); showLogs(); }
   drawCharts();
@@ -384,6 +504,14 @@ document.querySelectorAll("#sec-range button").forEach((chip) => {
 $("export-sources").addEventListener("click", exportSources);
 $("export-logins").addEventListener("click", exportLogins);
 $("export-json").addEventListener("click", exportReport);
+$("tool-filter").addEventListener("input", showTools);
+document.querySelectorAll("#tool-states button").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#tool-states button").forEach((c) => c.classList.toggle("on", c === chip));
+    toolState = chip.dataset.state;
+    showTools();
+  });
+});
 document.querySelectorAll("#chips button").forEach((chip) => {
   chip.addEventListener("click", () => {
     document.querySelectorAll("#chips button").forEach((c) => c.classList.toggle("on", c === chip));

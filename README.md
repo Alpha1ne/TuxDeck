@@ -7,7 +7,7 @@
 A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your normal Linux
 account and watch the server's health from a browser.
 
-> **Status:** version 0.10.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.11.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -17,6 +17,8 @@ Shown with sample data.
 ![Overview with the 3D server rack](docs/overview.png)
 
 ![Security panel with hygiene checks, history and the attacker globe](docs/security.png)
+
+![Tools and services page with Docker details](docs/tools.png)
 
 ![Web terminal](docs/terminal.png)
 
@@ -36,6 +38,10 @@ Shown with sample data.
 - Log in with a Linux username and password (checked by PAM, as Cockpit does); only members of the group `tuxdeck-users` are allowed
 - Automatic logout after 15 idle minutes (changeable), with a warning before it happens
 - systemd service list with search, status filters and descriptions; failed services are listed first
+- **Tools and services page:** finds about 75 well-known tools (Docker, Jenkins, Ansible, Terraform, nginx,
+  databases, monitoring, security tools, languages and more) and shows each one's status, version, service
+  details, the ports it uses and how TuxDeck knows it is there. Docker containers are listed when your account
+  may see them. A second table lists software that people installed on purpose (apt history and snaps)
 - Listening TCP and UDP ports as a port map and table, with a check for whether a port number is free
 - Recent warnings and errors from the journal, with search
 - **Web terminal:** a login shell as your own Linux user, in the browser (password asked again each time)
@@ -67,7 +73,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.10.0_all.deb
+sudo apt install ./tuxdeck_0.11.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -113,7 +119,26 @@ flowchart TD
     R --> P["/proc"]
     R --> S["systemctl, loginctl, ss"]
     R --> J["journalctl"]
+    R --> T["inventory.py<br/>tools and services finder"]
 ```
+
+## Tools and services page
+
+The scan runs in the background every 30 seconds as the user who is logged in, and never changes anything.
+
+| What it shows | Where it comes from |
+|---|---|
+| Whether a tool is installed | Its program in `PATH`, an apt, dnf or snap package, a systemd service or a running process |
+| Status: running, stopped, failed or installed | `systemctl show` for the tool's services, then running processes |
+| Version | The package version, else the program's own `--version` (remembered until the program changes) |
+| Ports | Open ports that match the tool's usual port numbers, **only while the tool is running** |
+| Docker containers | `docker ps -a`, only if your account may talk to Docker |
+| Software added by people | `/var/log/apt/history.log` (explicit installs, with who and when) and installed snaps |
+
+Limits: a normal user cannot see which process owns a port, so ports are matched by the tool's usual numbers
+and another program on the same port would look the same. Tools that are not in the built-in list
+(`app/inventory.py`, `CATALOG`) only appear under "Software added by people". TuxDeck does not add anyone
+to the `docker` group, because that group is as powerful as root.
 
 ## Security panel
 
@@ -247,6 +272,7 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `app/terminal.py` | Runs the shell for the web terminal |
 | `app/alerts.py` | Telegram and email alerts (`tuxdeck-alerts` command) |
 | `app/geo.py` | Offline country lookup |
+| `app/inventory.py` | Finds installed tools and services (the list of known tools is `CATALOG`) |
 | `static/` | Web page (`rack.js` draws the rack, `viz.js` the charts and towers, `globe.js` the attacker globe, `terminal.js` the terminal) |
 | `static/geo.js` | Generated map data for the globe (`tools/make_map_data.py`) |
 | `static/vendor/` | xterm.js terminal library (MIT) |

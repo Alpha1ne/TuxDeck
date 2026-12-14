@@ -478,6 +478,36 @@ class SecurityWorker(threading.Thread):
             self.wake.set()
 
 
+def load_inventory():
+    """The tools finder lives next to this file. Loaded by path, because isolated mode has no import path."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inventory.py")
+    try:
+        spec = importlib.util.spec_from_file_location("tuxdeck_inventory", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+class InventoryWorker(threading.Thread):
+    """Looks for installed tools and their services in the background (it can take a few seconds)."""
+
+    def __init__(self, inventory):
+        super().__init__(daemon=True)
+        self.inventory, self.version, self.result = inventory, 0, None
+
+    def run(self):
+        while True:
+            try:
+                self.result = self.inventory.scan(ports())
+            except Exception:
+                self.result = {"scanned_at": int(time.time()), "tools": [], "added": [], "notes": ["The scan failed."], "packages": 0, "manager": ""}
+            self.version += 1
+            time.sleep(30)
+
+
 def handle_requests(worker, state, timeout):
     """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each).
     Returns False when the browser has gone away."""
@@ -534,8 +564,13 @@ def main():
     previous = (cpu_times(), network_bytes(), time.monotonic())
     count, shown = 0, 0
     worker, state = SecurityWorker(), {"buffer": b""}
+    inventory = load_inventory()
+    finder = InventoryWorker(inventory) if inventory and not once else None
+    seen_tools = 0
     if not once:
         worker.start()
+        if finder:
+            finder.start()
     while True:
         if once:
             time.sleep(1)
@@ -555,6 +590,11 @@ def main():
         elif worker.version != shown:  # new login history or checks are ready
             shown = worker.version
             data["security"] = worker.result
+        if once and inventory:
+            data["tools"] = inventory.scan(ports())
+        elif finder and finder.version != seen_tools:  # a new scan is ready
+            seen_tools = finder.version
+            data["tools"] = finder.result
         count += 1
         print(json.dumps(data), flush=True)
         if once:

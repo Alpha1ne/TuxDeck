@@ -33,7 +33,7 @@ what you did and what happened.
 |---|---|---|
 | Web app (`app/server.py`) | The `tuxdeck` system user, with almost no rights (list below) | Serve pages; talk to the login socket. It never sees the system password file |
 | Login helper (`app/session.py`) | `root`, started per connection by systemd | Check the password with PAM, drop to that user, then start the dashboard reader or the terminal. Standard library only, about 160 lines |
-| Dashboard reader (`app/bridge.py`) and terminal (`app/terminal.py`) | The user who logged in | Only what that user could do over SSH |
+| Dashboard reader (`app/bridge.py`, with `app/inventory.py`) and terminal (`app/terminal.py`) | The user who logged in | Only what that user could do over SSH |
 | Alerts (`app/alerts.py`) | The `tuxdeck-alerts` user in a sandboxed service | Read the journal and open ports, send Telegram or email |
 
 The web app and the login helper only talk over `/run/tuxdeck.sock` (mode 0660, group `tuxdeck`).
@@ -135,6 +135,19 @@ sudo usermod -aG tuxdeck-users <username>
 
 The installer offers to do this for the user you name.
 
+## Tools and services scan
+
+`app/inventory.py` runs inside the dashboard reader, as the logged-in user, and is read-only.
+
+- It starts a detected tool's program only with fixed arguments (such as `--version`), a 5 second limit, no input,
+  and a minimal environment (no tokens or passwords from the login). Only absolute `PATH` entries are searched,
+  so a relative or empty entry cannot make it run a program from the current folder.
+- A tool found in a folder the user can write to (such as `~/.local/bin`) is run as that same user, so it gains
+  nothing. Programs are never run as root.
+- Docker output is only read, never changed. TuxDeck never adds users to the `docker` group.
+- Port attribution is a guess from usual port numbers. Do not use it to prove which program owns a port.
+- Text from package history, container names and files is stripped of control characters and shown as plain text.
+
 ## Known limitations
 
 - A dashboard user in the `systemd-journal` or `adm` group can read the whole system journal, including
@@ -148,4 +161,5 @@ The installer offers to do this for the user you name.
 - The terminal is not recorded. Without `auditd`, commands are not audited.
 - The country lookup data is from June 2024 and covers IPv4 only.
 - Telegram or email alerts cannot reach you if the server is down or offline.
+- Detected tools and "software added by people" depend on the package history. Tools installed by hand or built from source show up only if their program is in `PATH`.
 - The login helper has not been checked by a professional.

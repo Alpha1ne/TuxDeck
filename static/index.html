@@ -26,6 +26,7 @@
     <button data-view="overview" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg>Overview</button>
     <button data-view="services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg>Services<em id="badge-services"></em></button>
     <button data-view="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg>Security<em id="badge-security"></em></button>
+    <button data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>Tools<em id="badge-tools"></em></button>
     <button data-view="ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg>Ports</button>
     <button data-view="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 11h8M8 15h8"/></svg>Logs</button>
     <button data-view="terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 10l3 2-3 2M12 15h5"/></svg>Terminal</button>
@@ -228,6 +229,41 @@
         mledoze/countries (ODbL).</p>
     </section>
 
+    <section id="view-tools" class="view" hidden>
+      <div class="panel tiles four">
+        <div><b id="tl-total">-</b><span>Tools found</span></div>
+        <div><b id="tl-running">-</b><span>Running</span></div>
+        <div><b id="tl-stopped">-</b><span>Stopped or failed</span></div>
+        <div><b id="tl-ports">-</b><span>Ports they use</span></div>
+      </div>
+      <div class="panel">
+        <h2>Installed tools and services</h2>
+        <div class="toolbar">
+          <input id="tool-filter" placeholder="Search tools (docker, jenkins, nginx...)">
+          <div class="chips" id="tool-states">
+            <button type="button" data-state="" class="on">All</button>
+            <button type="button" data-state="running">Running</button>
+            <button type="button" data-state="installed">Installed only</button>
+            <button type="button" data-state="stopped">Stopped</button>
+            <button type="button" data-state="failed">Failed</button>
+          </div>
+        </div>
+        <div class="chips" id="tool-cats"></div>
+        <p id="tool-wait" class="muted" role="status">Scanning this server. This takes a few seconds...</p>
+        <div id="tool-grid" class="tool-grid"></div>
+      </div>
+      <div class="panel" id="tool-detail" hidden></div>
+      <div class="panel">
+        <h2>Software added by people</h2>
+        <p class="muted">Packages someone installed on purpose with apt, and snaps, read from the package history. Packages pulled in automatically are left out.</p>
+        <div class="scroll"><table>
+          <thead><tr><th>Name</th><th>Version</th><th>Source</th><th>Installed</th><th>By</th><th>Command</th></tr></thead>
+          <tbody id="added"></tbody>
+        </table></div>
+        <p id="tool-notes" class="muted"></p>
+      </div>
+    </section>
+
     <section id="view-ports" class="view" hidden>
       <div class="panel tiles four">
         <div><b id="p-total">-</b><span>Listening ports</span></div>
@@ -275,7 +311,7 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.10.0</footer>
+    <footer class="muted">TuxDeck 0.11.0</footer>
   </main>
 </div>
 <script src="/static/rack.js"></script>

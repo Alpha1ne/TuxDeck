@@ -2,7 +2,7 @@
 # Builds tuxdeck_<version>_all.deb in the project folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=0.10.0
+VERSION=0.11.0
 umask 022
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
