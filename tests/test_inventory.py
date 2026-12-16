@@ -206,6 +206,36 @@ class Status(unittest.TestCase):
             self.assertTrue(e["version"] is None or all(isinstance(a, str) for a in e["version"]), e["id"])
 
 
+class Refine(unittest.TestCase):
+    def tool(self, conf):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        if conf is not None:
+            os.makedirs(os.path.join(directory.name, "ufw"))
+            with open(os.path.join(directory.name, "ufw", "ufw.conf"), "w") as handle:
+                handle.write(conf)
+        return inv.refine({"id": "ufw", "status": "running", "note": ""}, etc=directory.name)
+
+    def test_loaded_service_with_the_firewall_off_is_stopped(self):
+        found = self.tool("# comment\nENABLED=no\nLOGLEVEL=low\n")
+        self.assertEqual(found["status"], "stopped")
+        self.assertIn("switched off", found["note"])
+
+    def test_firewall_on_stays_running(self):
+        found = self.tool("ENABLED=yes\n")
+        self.assertEqual(found["status"], "running")
+        self.assertEqual(found["note"], "")
+
+    def test_unreadable_config_keeps_the_status_and_explains(self):
+        found = self.tool(None)
+        self.assertEqual(found["status"], "running")
+        self.assertIn("sudo ufw status", found["note"])
+
+    def test_other_tools_are_untouched(self):
+        item = {"id": "git", "status": "installed", "note": ""}
+        self.assertEqual(inv.refine(dict(item)), item)
+
+
 class FakeServer(unittest.TestCase):
     """A scan against fake programs and a fake /proc."""
 

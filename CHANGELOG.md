@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0
+- Compact layout by default (smaller text, tighter rows and padding) plus a Compact / Comfortable switch that is remembered
+- Slim stat strips replace the large circles on Services, Ports, Tools and Security
+- Overview re-laid out so the gauges, rack, side panels and charts fit one laptop screen
+- Fixed header with the page title, one scrolling area and sticky table headers
+- Charts have axes, units and a hover read-out; network charts no longer exaggerate tiny traffic
+- Fixed "[object Object]" in the Tools detail "Installed as" line
+- Fixed Security and Tools disagreeing about the firewall: ufw switched off is now reported as off,
+  and an unreadable ufw state asks you to run `sudo ufw status`
+
 ## 0.13.0
 - New login page: glass card over a floor grid, show/hide password, Caps Lock warning, busy state
 - Services: health ribbon and a status light on every row

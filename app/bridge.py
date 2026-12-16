@@ -391,14 +391,23 @@ def hygiene():
             "Updates are installed automatically." if on else "Updates are not installed automatically.")
 
     def firewall():
-        ufw = run(["systemctl", "is-active", "ufw"])[:1] == ["active"] and \
-            "ENABLED=yes" in (read_text("/etc/ufw/ufw.conf") or "").upper()
-        firewalld = run(["systemctl", "is-active", "firewalld"])[:1] == ["active"]
-        if ufw or firewalld:
-            add("firewall", "Host firewall", "pass", "ufw is on." if ufw else "firewalld is on.")
-        else:
-            add("firewall", "Host firewall", "warn",
-                "No ufw or firewalld found. On a cloud server the provider's firewall may be doing this job.")
+        """ufw's service is "active" even when the firewall itself is switched off, so read its setting too."""
+        if run(["systemctl", "is-active", "firewalld"])[:1] == ["active"]:
+            return add("firewall", "Host firewall", "pass", "firewalld is on.")
+        unit = run(["systemctl", "is-active", "ufw"])[:1] == ["active"]
+        installed = os.path.exists("/usr/sbin/ufw") or bool(shutil.which("ufw"))
+        conf = read_text("/etc/ufw/ufw.conf")
+        if conf is not None and re.search(r"^\s*ENABLED\s*=\s*yes\b", conf, re.I | re.M) and unit:
+            return add("firewall", "Host firewall", "pass", "ufw is on.")
+        cloud = " On a cloud server the provider's firewall may be doing this job."
+        if conf is not None and re.search(r"^\s*ENABLED\s*=\s*no\b", conf, re.I | re.M):
+            return add("firewall", "Host firewall", "warn",
+                       "ufw is installed but switched off." + cloud + " To turn it on, allow SSH first "
+                       "(sudo ufw allow OpenSSH), then run: sudo ufw enable")
+        if conf is None and (unit or installed):
+            return add("firewall", "Host firewall", "info",
+                       "ufw is installed, but this account cannot read whether it is on. Run: sudo ufw status")
+        add("firewall", "Host firewall", "warn", "No ufw or firewalld found." + cloud)
 
     def fail2ban():
         on = run(["systemctl", "is-active", "fail2ban"])[:1] == ["active"]

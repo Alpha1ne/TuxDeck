@@ -86,6 +86,43 @@ class Hygiene(unittest.TestCase):
         self.assertIn("reboot", found)
 
 
+class Firewall(unittest.TestCase):
+    """ufw's service is "active" even when the firewall is off, so the check must read ufw.conf."""
+    def firewall(self, conf, active=(), installed=True):
+        def fake_run(command, timeout=10):
+            return ["active"] if command[:2] == ["systemctl", "is-active"] and command[2] in active else []
+        files = {"/etc/passwd": "", "/etc/ufw/ufw.conf": conf}
+        with mock.patch.object(bridge, "read_text", side_effect=lambda p: files.get(p)), \
+                mock.patch.object(bridge, "run", side_effect=fake_run), \
+                mock.patch.object(bridge, "pending_updates", return_value=(0, 0, 0)), \
+                mock.patch.object(bridge, "sshd_setting", side_effect=lambda n, d, **k: d), \
+                mock.patch("os.path.exists", side_effect=lambda p: installed and p == "/usr/sbin/ufw"), \
+                mock.patch("shutil.which", return_value=None):
+            return {c["id"]: c for c in bridge.hygiene()}["firewall"]
+
+    def test_ufw_on(self):
+        self.assertEqual(self.firewall("ENABLED=yes\n", active=("ufw",))["status"], "pass")
+
+    def test_service_active_but_firewall_off_is_not_reported_as_missing(self):
+        found = self.firewall("ENABLED=no\n", active=("ufw",))
+        self.assertEqual(found["status"], "warn")
+        self.assertIn("installed but switched off", found["detail"])
+        self.assertNotIn("No ufw", found["detail"])
+
+    def test_unreadable_config_is_an_honest_unknown(self):
+        found = self.firewall(None, active=("ufw",))
+        self.assertEqual(found["status"], "info")
+        self.assertIn("sudo ufw status", found["detail"])
+
+    def test_firewalld_on(self):
+        self.assertEqual(self.firewall(None, active=("firewalld",), installed=False)["status"], "pass")
+
+    def test_nothing_installed(self):
+        found = self.firewall(None, installed=False)
+        self.assertEqual(found["status"], "warn")
+        self.assertIn("No ufw or firewalld found", found["detail"])
+
+
 class History(unittest.TestCase):
     def fake_journal(self, lines):
         directory = tempfile.TemporaryDirectory()

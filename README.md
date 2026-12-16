@@ -8,7 +8,7 @@ A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your n
 account, then monitor the server, check its security, see which tools and services run on it, and
 open a terminal, all from a browser. See the [changelog](CHANGELOG.md) for what changed in each version.
 
-> **Status:** version 0.13.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.14.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -19,6 +19,10 @@ Shown with sample data.
 
 ![Overview with the 3D server rack](docs/overview.png)
 
+![Services with a health ribbon](docs/services.png)
+
+![Ports page](docs/ports.png)
+
 ![Security panel with hygiene checks, history and the attacker globe](docs/security.png)
 
 ![Tools and services page with Docker details](docs/tools.png)
@@ -28,7 +32,8 @@ Shown with sample data.
 ## Features
 
 **Monitor**
-- Circular live gauges and graphs for CPU (per core), memory, disk, network traffic and load average
+- Compact live gauges with sparklines for CPU (per core), memory, disk, network traffic and load average.
+  Charts have axes and units, and a hover read-out shows the exact value at any moment
 - A rotatable 3D server rack and 3D resource towers driven by live data. Hover a rack unit for its
   figures, click Services, Network or Logs to open that page. The rack glows amber or red when
   something needs attention
@@ -62,7 +67,11 @@ Shown with sample data.
 - HTTPS with a certificate generated on each install, and no database
 
 **Interface**
-- Dark control-room design, with a login page, tilting cards and glowing status lights
+- Dark control-room design that fits a laptop screen without scrolling: a fixed header with the page title
+  and one scrolling area, slim stat strips on the list pages and sticky table headers
+- **Compact / Comfortable switch** in the header (compact is the default) changes the text and spacing size
+  and is remembered in your browser
+- Tilting cards and glowing status lights
 - **Motion switch** in the header (it also follows your system's reduce-motion setting): turns every
   animation off and cuts the rack to a few redraws a second, for slow machines, remote desktops or
   battery. Drawing also stops while the rack is off screen or the tab is hidden
@@ -92,7 +101,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.13.0_all.deb
+sudo apt install ./tuxdeck_0.14.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -126,7 +135,7 @@ If a firewall is active, allow port `9443/tcp` from your own network only.
 | View TuxDeck's logs | `sudo journalctl -u tuxdeck` |
 | Allow another user | `sudo usermod -aG tuxdeck-users <username>` |
 
-Tips: the **Tools** page lists what is installed and running, the **Security** page shows login attempts,
+Tips: the **Compact** button in the header switches to larger text, the **Tools** page lists what is installed and running, the **Security** page shows login attempts,
 and the **Motion on** button in the header turns animations off if the Overview feels heavy.
 
 Settings (listen address, port, idle logout) go in `/etc/tuxdeck/tuxdeck.env`; see [SECURITY.md](SECURITY.md#settings).

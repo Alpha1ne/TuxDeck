@@ -13,7 +13,12 @@ const PERIOD = { 1: "24 hours", 7: "7 days", 30: "30 days" };
 const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
 const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
-const history = { cpu: [], ram: [], in: [], out: [], load: [] };
+const TITLES = { overview: "Overview", services: "Services", security: "Security", tools: "Tools and services",
+  ports: "Ports", logs: "Warnings and errors", terminal: "Terminal" };
+const history = { cpu: [], ram: [], disk: [], in: [], out: [], load: [] };
+const percent = (v) => `${Math.round(v)}%`;
+const rate = (v) => `${bytes(v)}/s`;
+const QUIET = 1024; // network charts never zoom in closer than 1 KB/s, so a few bytes do not look like spikes
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -113,7 +118,7 @@ function showTools() {
 
   const text = $("tool-filter").value.trim().toLowerCase();
   const shown = list.filter((t) => (!toolState || t.status === toolState) && (!toolCat || t.category === toolCat)
-    && (!text || `${t.name} ${t.description} ${t.category} ${t.package || ""}`.toLowerCase().includes(text)));
+    && (!text || `${t.name} ${t.description} ${t.category} ${t.package ? t.package.name : ""} ${t.snap || ""}`.toLowerCase().includes(text)));
   const focusedTool = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tool : "";
   $("tool-grid").replaceChildren(...shown.map((t) => {
     const card = element("button", undefined, `tool-card ${t.status}${t.id === toolOpen ? " open" : ""}`);
@@ -165,7 +170,8 @@ function showToolDetail(tool) {
   add(detail("Status", badge(TOOL_LABEL[tool.status], TOOL_KIND[tool.status])));
   add(detail("Type", tool.category));
   add(detail("Version", tool.version));
-  add(detail("Installed as", tool.package ? `apt package ${tool.package}` : tool.snap ? `snap ${tool.snap}` : null));
+  add(detail("Installed as", tool.package ? `${tools && tools.manager === "apt" ? "apt package" : tools && tools.manager ? "rpm package" : "package"} ${tool.package.name}${tool.package.version ? ` ${tool.package.version}` : ""}`
+    : tool.snap ? `snap ${tool.snap}` : null));
   add(detail("Program", tool.path));
   add(detail("Starts at boot", tool.enabled ? (tool.enabled === "enabled" ? "Yes" : tool.enabled) : null));
   for (const u of tool.units) {
@@ -411,11 +417,14 @@ function showSystem(info) {
 function drawCharts() {
   Viz.lines($("sp-cpu"), [{ values: history.cpu, color: BLUE }], { max: 100 });
   Viz.lines($("sp-ram"), [{ values: history.ram, color: VIOLET }], { max: 100 });
-  Viz.lines($("sp-in"), [{ values: history.in, color: GREEN }]);
-  Viz.lines($("sp-out"), [{ values: history.out, color: AMBER }]);
-  Viz.lines($("sp-load"), [{ values: history.load, color: BLUE }]);
-  Viz.lines($("net-chart"), [{ values: history.in, color: GREEN }, { values: history.out, color: AMBER }], { grid: true });
-  Viz.lines($("chart"), [{ values: history.cpu, color: BLUE }, { values: history.ram, color: VIOLET }], { max: 100, grid: true });
+  Viz.lines($("sp-disk"), [{ values: history.disk, color: BLUE }], { max: 100 });
+  Viz.lines($("sp-in"), [{ values: history.in, color: GREEN }], { min: QUIET });
+  Viz.lines($("sp-out"), [{ values: history.out, color: AMBER }], { min: QUIET });
+  Viz.lines($("sp-load"), [{ values: history.load, color: BLUE }], { min: 1 });
+  Viz.lines($("net-chart"), [{ values: history.in, color: GREEN, name: "In" }, { values: history.out, color: AMBER, name: "Out" }],
+    { grid: true, min: QUIET, format: rate });
+  Viz.lines($("chart"), [{ values: history.cpu, color: BLUE, name: "CPU" }, { values: history.ram, color: VIOLET, name: "RAM" }],
+    { max: 100, grid: true, format: percent });
   if (security) hourly();
 }
 
@@ -439,7 +448,7 @@ function summarise() {
   }
   $("alerts").replaceChildren(...items);
   set("health", alerts.length ? `${alerts.length} to check` : "Operational");
-  $("health").className = alerts.length ? "pill bad" : "pill good";
+  $("health").className = alerts.length ? "chip bad" : "chip good";
 
   Rack.set(3, { value: !services.length ? "-" : failed.length ? `${failed.length} failed` : `${active} up`,
     items: services.map((s) => s.active), color: failed.length ? RED : BLUE });
@@ -456,7 +465,8 @@ function update(next) {
   $("dash").hidden = false;
   set("host", data.host);
   const s = data.uptime_seconds;
-  set("subtitle", `Up ${Math.floor(s / 86400)}d ${Math.floor(s / 3600) % 24}h ${Math.floor(s / 60) % 60}m`);
+  const d = Math.floor(s / 86400), hr = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  set("subtitle", `Up ${d ? `${d} d ${hr} h` : hr ? `${hr} h ${m} min` : `${m} min`}`);
   set("updated", new Date().toLocaleTimeString());
 
   const cores = data.cores || [];
@@ -471,7 +481,7 @@ function update(next) {
   set("k-load", data.load[0].toFixed(2));
   set("k-load-sub", `5 min ${data.load[1]} · 15 min ${data.load[2]}`);
 
-  for (const [key, value] of [["cpu", data.cpu_percent], ["ram", data.ram_percent], ["in", data.net_in],
+  for (const [key, value] of [["cpu", data.cpu_percent], ["ram", data.ram_percent], ["disk", data.disk_percent], ["in", data.net_in],
     ["out", data.net_out], ["load", data.load[0]]]) {
     history[key].push(value);
     if (history[key].length > 60) history[key].shift();
@@ -498,7 +508,7 @@ function update(next) {
 
   if (data.system) showSystem(data.system);
   if (data.processes) {
-    fillTable("processes", data.processes.slice(0, 6).map((p) => [element("b", p.name), p.user,
+    fillTable("processes", data.processes.slice(0, 5).map((p) => [element("b", p.name), p.user,
       `${p.cpu.toFixed(1)}%`, `${p.mem.toFixed(1)}%`]), "No process information");
   }
   if (data.services) { services = data.services; showServices(); }
@@ -517,6 +527,8 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
       if (b === button) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
     document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${button.dataset.view}`; });
+    set("page-title", TITLES[button.dataset.view] || "TuxDeck");
+    $("views").scrollTop = 0;
     if (button.dataset.view !== "security" && secDays !== 1) setRange(1);
     drawCharts();
   });
@@ -616,19 +628,25 @@ if (matchMedia("(hover: hover)").matches) {
     queued = event;
     requestAnimationFrame(() => {
       const e = queued; queued = null;
-      const card = e.target.closest && e.target.closest(".orb, .tool-card, .view .tiles div, #login .card");
+      const card = e.target.closest && e.target.closest(".kpi, .tool-card, #login .card");
       if (card !== current) rest();
       if (!card) return;
       current = card;
       const box = card.getBoundingClientRect(), x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
-      card.style.setProperty("--ry", `${((x - 0.5) * 9).toFixed(2)}deg`);
-      card.style.setProperty("--rx", `${((0.5 - y) * 7).toFixed(2)}deg`);
+      card.style.setProperty("--ry", `${((x - 0.5) * 6).toFixed(2)}deg`);
+      card.style.setProperty("--rx", `${((0.5 - y) * 5).toFixed(2)}deg`);
       card.style.setProperty("--mx", `${(x * 100).toFixed(0)}%`);
       card.style.setProperty("--my", `${(y * 100).toFixed(0)}%`);
     });
   });
   document.documentElement.addEventListener("mouseleave", rest);
 }
+
+// The Compact / Comfortable button in the header.
+(() => {
+  $("density").addEventListener("click", () => Density.toggle());
+  Density.apply();
+})();
 
 // The Motion button in the header.
 (() => {

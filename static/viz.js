@@ -18,29 +18,84 @@ const Viz = (() => {
     return { g, w, h };
   }
 
-  // Filled line chart. series: [{values, color}], newest value at the right edge.
-  function lines(canvas, series, { max, grid = false, points = 60 } = {}) {
-    const c = prepare(canvas);
-    if (!c) return;
-    const { g, w, h } = c;
-    const top = max || Math.max(1, ...series.flatMap((s) => s.values)) * 1.15;
-    if (grid) {
-      g.strokeStyle = "rgba(140,180,230,0.12)";
-      for (let i = 0; i <= 4; i++) {
-        g.beginPath(); g.moveTo(0, 1 + (h - 2) * i / 4); g.lineTo(w, 1 + (h - 2) * i / 4); g.stroke();
-      }
+  // Filled line chart. series: [{values, color, name}], newest value at the right edge.
+  // Options: max (fixed top), min (smallest top, so tiny noise is not stretched into spikes),
+  // grid (axes, labels and a hover read-out), format (turns a number into text), points, step (seconds per sample).
+  function lines(canvas, series, options = {}) {
+    canvas._plot = { series, options };
+    render(canvas);
+    if (options.grid && !canvas._wired) {
+      canvas._wired = true;
+      const point = (event) => {
+        const { options: o, series: list } = canvas._plot;
+        const box = canvas.getBoundingClientRect();
+        const n = Math.max(0, ...list.map((s) => s.values.length));
+        const left = canvas._left || 0, points = o.points || 60;
+        const x = (event.clientX - box.left - left) / Math.max(1, box.width - left);
+        const index = Math.round(x * (points - 1)) - (points - n);
+        canvas._hover = n && index >= 0 && index < n ? index : null;
+        render(canvas);
+      };
+      canvas.addEventListener("pointermove", point);
+      canvas.addEventListener("pointerleave", () => { canvas._hover = null; render(canvas); });
     }
+  }
+
+  function render(canvas) {
+    const c = prepare(canvas);
+    if (!c || !canvas._plot) return;
+    const { g, w, h } = c;
+    const { series, options } = canvas._plot;
+    const { max, min = 0, grid = false, points = 60, step = 2, format = (v) => String(Math.round(v)) } = options;
+    const top = max || Math.max(min || 1, 1.15 * Math.max(0, ...series.flatMap((s) => s.values)));
+    g.font = "11px system-ui, sans-serif";
+    const left = grid ? Math.ceil(g.measureText(format(top)).width) + 10 : 0;
+    const x0 = left, y0 = grid ? 6 : 2, y1 = grid ? h - 16 : h - 2;
+    canvas._left = left;
+    if (grid) {
+      g.strokeStyle = "rgba(140,180,230,0.12)"; g.fillStyle = "#7f93b3"; g.textAlign = "right"; g.lineWidth = 1;
+      [[0, top], [0.5, top / 2], [1, 0]].forEach(([f, value]) => {
+        const y = Math.round(y0 + (y1 - y0) * f) + 0.5;
+        g.beginPath(); g.moveTo(x0, y); g.lineTo(w, y); g.stroke();
+        g.fillText(format(value), left - 6, Math.min(Math.max(y + 4, 12), h - 18));
+      });
+      g.textAlign = "left"; g.fillText(`${Math.round(points * step / 60)} min ago`, x0, h - 3);
+      g.textAlign = "right"; g.fillText("now", w - 1, h - 3); g.textAlign = "left";
+    }
+    const xy = (values, i) => [x0 + (w - x0) * (i + points - values.length) / (points - 1),
+      y1 - (y1 - y0) * Math.min(values[i], top) / top];
     for (const { values, color } of series) {
       if (values.length < 2) continue;
-      const xy = values.map((v, i) => [w * (i + points - values.length) / (points - 1),
-        h - 2 - (h - 4) * Math.min(v, top) / top]);
+      const pts = values.map((_, i) => xy(values, i));
       g.beginPath();
-      xy.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
       g.strokeStyle = color; g.lineWidth = 2; g.stroke();
-      g.lineTo(xy[xy.length - 1][0], h); g.lineTo(xy[0][0], h); g.closePath();
-      const fill = g.createLinearGradient(0, 0, 0, h);
+      g.lineTo(pts[pts.length - 1][0], y1); g.lineTo(pts[0][0], y1); g.closePath();
+      const fill = g.createLinearGradient(0, y0, 0, y1);
       fill.addColorStop(0, color + "55"); fill.addColorStop(1, color + "00");
       g.fillStyle = fill; g.fill();
+    }
+    const hover = canvas._hover;
+    if (grid && hover !== null && hover !== undefined) {
+      const longest = series.reduce((a, s) => (s.values.length > a.values.length ? s : a), series[0]);
+      const x = xy(longest.values, hover)[0];
+      g.strokeStyle = "rgba(200,225,255,0.4)"; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+      const age = (longest.values.length - 1 - hover) * step;
+      const rows = [age ? `${age} s ago` : "now"];
+      for (const { values, color, name } of series) {
+        const i = hover - (longest.values.length - values.length);
+        if (i < 0 || i >= values.length) continue;
+        const [px, py] = xy(values, i);
+        g.fillStyle = color; g.beginPath(); g.arc(px, py, 3.5, 0, 7); g.fill();
+        rows.push(`${name ? name + " " : ""}${format(values[i])}`);
+      }
+      g.font = "600 11px system-ui, sans-serif";
+      const bw = Math.max(...rows.map((r) => g.measureText(r).width)) + 14, bh = rows.length * 15 + 6;
+      const bx = x + 10 + bw > w ? x - 10 - bw : x + 10;
+      g.fillStyle = "rgba(6,14,28,0.92)"; g.strokeStyle = "rgba(120,180,255,0.4)";
+      g.beginPath(); g.roundRect(bx, y0 + 2, bw, bh, 6); g.fill(); g.stroke();
+      g.fillStyle = "#e6efff";
+      rows.forEach((r, i) => g.fillText(r, bx + 7, y0 + 2 + 15 * (i + 1)));
     }
   }
 

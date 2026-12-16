@@ -425,6 +425,22 @@ def build_tool(entry, units, packages, snaps, binary, binary_version, names, jav
             "managed": bool(active), "containers": None, "note": ""}
 
 
+def refine(tool, etc="/etc"):
+    """Corrections that need more than the service state."""
+    if tool["id"] != "ufw" or tool["status"] != "running":
+        return tool
+    try:
+        with open(os.path.join(etc, "ufw", "ufw.conf")) as handle:
+            conf = handle.read(20000)
+    except OSError:
+        tool["note"] = "TuxDeck cannot read whether the firewall is switched on. Run: sudo ufw status"
+        return tool
+    if re.search(r"^\s*ENABLED\s*=\s*no\b", conf, re.I | re.M):
+        tool["status"] = "stopped"
+        tool["note"] = "The ufw service is loaded, but the firewall is switched off (ENABLED=no in /etc/ufw/ufw.conf)."
+    return tool
+
+
 # ---- reading the real server
 
 def read_history(directory="/var/log/apt", limit=3_000_000):
@@ -572,6 +588,7 @@ def scan(ports=None, environ=None, extra_dirs=EXTRA_DIRS, history_dir="/var/log/
         tool = build_tool(entry, units, packages, snap_versions, binary, version, process_names, java, listening)
         if not tool:
             continue
+        tool = refine(tool)
         if entry["id"] == "docker" and binary:
             tool["containers"], tool["note"] = docker_details(binary[1], env)
         tools.append(tool)

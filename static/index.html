@@ -30,72 +30,82 @@
 
 <div id="dash" hidden>
   <div id="idle-banner" role="alert" hidden></div>
-  <nav>
-    <div class="brand"><img class="logo" src="/static/logo.svg" alt="" width="40" height="40"><b>TuxDeck</b></div>
-    <button data-view="overview" class="on" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg>Overview</button>
-    <button data-view="services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg>Services<em id="badge-services"></em></button>
-    <button data-view="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg>Security<em id="badge-security"></em></button>
-    <button data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>Tools<em id="badge-tools"></em></button>
-    <button data-view="ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg>Ports</button>
-    <button data-view="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 11h8M8 15h8"/></svg>Logs</button>
-    <button data-view="terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 10l3 2-3 2M12 15h5"/></svg>Terminal</button>
-    <button id="logout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/></svg>Log out</button>
+  <nav aria-label="Main">
+    <div class="brand"><img class="logo" src="/static/logo.svg" alt="" width="34" height="34"><b>TuxDeck</b></div>
+    <button data-view="overview" class="on" aria-current="page" title="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg><span class="lbl">Overview</span></button>
+    <button data-view="services" title="Services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg><span class="lbl">Services</span><em id="badge-services"></em></button>
+    <button data-view="security" title="Security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg><span class="lbl">Security</span><em id="badge-security"></em></button>
+    <button data-view="tools" title="Tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg><span class="lbl">Tools</span><em id="badge-tools"></em></button>
+    <button data-view="ports" title="Ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg><span class="lbl">Ports</span></button>
+    <button data-view="logs" title="Logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 11h8M8 15h8"/></svg><span class="lbl">Logs</span></button>
+    <button data-view="terminal" title="Terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 10l3 2-3 2M12 15h5"/></svg><span class="lbl">Terminal</span></button>
+    <button id="logout" title="Log out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/></svg><span class="lbl">Log out</span></button>
   </nav>
 
   <main>
     <header>
-      <div><h1 id="host"></h1><span id="subtitle" class="muted"></span></div>
+      <div class="title">
+        <h1 id="page-title">Overview</h1>
+        <span class="muted"><span id="host"></span> &middot; <span id="subtitle"></span></span>
+      </div>
       <div class="status">
         <span class="live"><i></i>Live <span id="updated" class="muted"></span></span>
-        <button id="calm" type="button" class="pill" aria-pressed="false" title="Turn animations off to save CPU and battery">Motion on</button>
-        <span id="health" class="pill"></span>
+        <button id="density" type="button" class="chip-btn" aria-pressed="false" title="Switch between compact and comfortable sizes">Compact</button>
+        <button id="calm" type="button" class="chip-btn" aria-pressed="false" title="Turn animations off to save CPU and battery">Motion on</button>
+        <span id="health" class="chip"></span>
       </div>
     </header>
 
+    <div id="views">
     <section id="view-overview" class="view">
-      <div class="orbs">
-        <article class="orb cpu">
-          <div class="ring" id="r-cpu"><b id="k-cpu">-</b></div>
-          <span>CPU</span><small id="k-cpu-sub"></small>
-          <canvas id="sp-cpu"></canvas>
+      <div class="kpis">
+        <article class="kpi">
+          <div class="kpi-text"><span class="kpi-label">CPU</span><b id="k-cpu">-</b><small id="k-cpu-sub"></small></div>
+          <div class="ring" id="r-cpu" aria-hidden="true"></div>
+          <canvas id="sp-cpu" aria-hidden="true"></canvas>
         </article>
-        <article class="orb ram">
-          <div class="ring" id="r-ram"><b id="k-ram">-</b></div>
-          <span>Memory</span><small id="k-ram-sub"></small>
-          <canvas id="sp-ram"></canvas>
+        <article class="kpi">
+          <div class="kpi-text"><span class="kpi-label">Memory</span><b id="k-ram">-</b><small id="k-ram-sub"></small></div>
+          <div class="ring" id="r-ram" aria-hidden="true"></div>
+          <canvas id="sp-ram" aria-hidden="true"></canvas>
         </article>
-        <article class="orb disk">
-          <div class="ring" id="r-disk"><b id="k-disk">-</b></div>
-          <span>Disk</span><small id="k-disk-sub"></small>
-          <canvas aria-hidden="true"></canvas>
+        <article class="kpi">
+          <div class="kpi-text"><span class="kpi-label">Disk</span><b id="k-disk">-</b><small id="k-disk-sub"></small></div>
+          <div class="ring" id="r-disk" aria-hidden="true"></div>
+          <canvas id="sp-disk" aria-hidden="true"></canvas>
         </article>
-        <article class="orb in">
-          <div class="ring" id="r-in"><b id="k-in">-</b></div>
-          <span>Network in</span><small>per second</small>
-          <canvas id="sp-in"></canvas>
+        <article class="kpi">
+          <div class="kpi-text"><span class="kpi-label">Network in</span><b id="k-in">-</b><small>per second</small></div>
+          <div class="ring" id="r-in" aria-hidden="true"></div>
+          <canvas id="sp-in" aria-hidden="true"></canvas>
         </article>
-        <article class="orb out">
-          <div class="ring" id="r-out"><b id="k-out">-</b></div>
-          <span>Network out</span><small>per second</small>
-          <canvas id="sp-out"></canvas>
+        <article class="kpi">
+          <div class="kpi-text"><span class="kpi-label">Network out</span><b id="k-out">-</b><small>per second</small></div>
+          <div class="ring" id="r-out" aria-hidden="true"></div>
+          <canvas id="sp-out" aria-hidden="true"></canvas>
         </article>
-        <article class="orb load">
-          <div class="ring" id="r-load"><b id="k-load">-</b></div>
-          <span>Load average</span><small id="k-load-sub"></small>
-          <canvas id="sp-load"></canvas>
+        <article class="kpi">
+          <div class="kpi-text"><span class="kpi-label">Load average</span><b id="k-load">-</b><small id="k-load-sub"></small></div>
+          <div class="ring" id="r-load" aria-hidden="true"></div>
+          <canvas id="sp-load" aria-hidden="true"></canvas>
         </article>
       </div>
 
-      <div class="middle">
+      <div class="stage-row">
         <div class="column">
           <div class="panel"><h2>System</h2><dl id="system"></dl></div>
-          <div class="panel grow"><h2>Resource towers</h2><canvas id="towers" aria-label="3D bars for each CPU core, memory, swap and disk"></canvas></div>
+          <div class="panel grow tower-panel"><h2>Resource towers</h2>
+            <div class="fill"><canvas id="towers" aria-label="3D bars for each CPU core, memory, swap and disk"></canvas></div>
+          </div>
         </div>
 
         <div class="panel stage">
-          <div class="stage-head"><h2>Server rack</h2><button id="reset-view" type="button">Reset view</button></div>
-          <canvas id="rack" aria-label="3D view of the server; the same figures are listed in the panels"></canvas>
-          <p class="muted">Drag to rotate</p>
+          <div class="stage-head">
+            <h2>Server rack</h2>
+            <span class="muted hint">Drag to rotate</span>
+            <button id="reset-view" type="button" class="chip-btn">Reset view</button>
+          </div>
+          <div class="fill"><canvas id="rack" aria-label="3D view of the server; the same figures are listed in the panels"></canvas></div>
         </div>
 
         <div class="column">
@@ -113,11 +123,11 @@
           </div>
           <div class="panel">
             <h2>Security, last 24 hours</h2>
-            <div class="tiles">
-              <div><b id="o-failed">-</b><span>Failed SSH</span></div>
-              <div><b id="o-success">-</b><span>SSH logins</span></div>
-              <div><b id="o-ports">-</b><span>Network ports</span></div>
-              <div><b id="o-sessions">-</b><span>Open sessions</span></div>
+            <div class="stats mini">
+              <div class="stat t-bad"><b id="o-failed">-</b><span>Failed SSH</span></div>
+              <div class="stat t-ok"><b id="o-success">-</b><span>SSH logins</span></div>
+              <div class="stat t-info"><b id="o-ports">-</b><span>Network ports</span></div>
+              <div class="stat t-idle"><b id="o-sessions">-</b><span>Open sessions</span></div>
             </div>
           </div>
           <div class="panel grow"><h2>Needs attention</h2><ul id="alerts" class="alerts"></ul></div>
@@ -127,7 +137,7 @@
       <div class="bottom">
         <div class="panel">
           <h2>Network traffic <span class="legend"><i class="c-in"></i>In <i class="c-out"></i>Out</span></h2>
-          <canvas id="net-chart"></canvas>
+          <canvas id="net-chart" aria-label="Network traffic history"></canvas>
         </div>
         <div class="panel">
           <h2>Busiest processes</h2>
@@ -141,19 +151,19 @@
     </section>
 
     <section id="view-services" class="view" hidden>
-      <div class="panel tiles five">
-        <div><b id="t-total">-</b><span>Total services</span></div>
-        <div><b id="t-running">-</b><span>Running</span></div>
-        <div><b id="t-exited">-</b><span>Completed</span></div>
-        <div><b id="t-inactive">-</b><span>Inactive</span></div>
-        <div><b id="t-failed">-</b><span>Failed</span></div>
+      <div class="stats">
+        <div class="stat"><b id="t-total">-</b><span>Total services</span></div>
+        <div class="stat t-ok"><b id="t-running">-</b><span>Running</span></div>
+        <div class="stat t-info"><b id="t-exited">-</b><span>Completed</span></div>
+        <div class="stat t-idle"><b id="t-inactive">-</b><span>Inactive</span></div>
+        <div class="stat t-bad"><b id="t-failed">-</b><span>Failed</span></div>
       </div>
       <div class="panel">
         <div id="ribbon" class="ribbon" role="img" aria-label="Share of services that are running, completed, inactive or failed">
           <i class="seg run"></i><i class="seg done"></i><i class="seg idle"></i><i class="seg bad"></i>
         </div>
         <div class="toolbar">
-          <input id="filter" placeholder="Search services">
+          <input id="filter" type="search" placeholder="Search services" aria-label="Search services">
           <div class="chips" id="chips">
             <button type="button" data-state="" class="on">All</button>
             <button type="button" data-state="running">Running</button>
@@ -184,20 +194,30 @@
           <button type="button" id="export-json" disabled>Report JSON</button>
         </div>
       </div>
-      <div class="panel tiles four">
-        <div><b id="s-failed">-</b><span>Failed SSH attempts</span></div>
-        <div><b id="s-sources">-</b><span>Source addresses</span></div>
-        <div><b id="s-success">-</b><span>Successful logins</span></div>
-        <div><b id="s-sessions">-</b><span>Sessions open now</span></div>
+      <div class="stats">
+        <div class="stat t-bad"><b id="s-failed">-</b><span>Failed SSH attempts</span></div>
+        <div class="stat t-warn"><b id="s-sources">-</b><span>Source addresses</span></div>
+        <div class="stat t-ok"><b id="s-success">-</b><span>Successful logins</span></div>
+        <div class="stat t-info"><b id="s-sessions">-</b><span>Sessions open now</span></div>
       </div>
       <p id="s-note" role="status"></p>
 
-      <div class="panel">
-        <h2>Server hygiene <span id="checks-summary" class="muted"></span></h2>
-        <ul id="checks" class="checks"></ul>
+      <div class="split">
+        <div class="panel">
+          <h2>Server hygiene <span id="checks-summary" class="muted"></span></h2>
+          <ul id="checks" class="checks"></ul>
+        </div>
+        <div class="column">
+          <div class="panel"><h2>Failed attempts over time</h2><canvas id="hours" aria-label="Failed SSH attempts over the selected period"></canvas></div>
+          <div class="panel grow">
+            <h2>Logged in now</h2>
+            <div class="scroll"><table>
+              <thead><tr><th>User</th><th>From</th><th>Terminal</th></tr></thead>
+              <tbody id="s-who"></tbody>
+            </table></div>
+          </div>
+        </div>
       </div>
-
-      <div class="panel"><h2>Failed attempts over time</h2><canvas id="hours" aria-label="Failed SSH attempts over the selected period"></canvas></div>
 
       <div class="panel">
         <h2>Where the attempts come from</h2>
@@ -212,26 +232,19 @@
           and proxies hide the real origin. Counts use the busiest 100 source addresses. Drag the globe to turn it.</p>
       </div>
 
-      <div class="panel">
-        <h2>Failed attempts by source</h2>
-        <div class="scroll"><table>
-          <thead><tr><th>Address</th><th>Country</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>Assessment</th></tr></thead>
-          <tbody id="s-attackers"></tbody>
-        </table></div>
-      </div>
       <div class="two">
+        <div class="panel">
+          <h2>Failed attempts by source</h2>
+          <div class="scroll"><table>
+            <thead><tr><th>Address</th><th>Country</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>Assessment</th></tr></thead>
+            <tbody id="s-attackers"></tbody>
+          </table></div>
+        </div>
         <div class="panel">
           <h2>Recent successful SSH logins</h2>
           <div class="scroll"><table>
             <thead><tr><th>Time</th><th>User</th><th>Address</th><th>Method</th></tr></thead>
             <tbody id="s-logins"></tbody>
-          </table></div>
-        </div>
-        <div class="panel">
-          <h2>Logged in now</h2>
-          <div class="scroll"><table>
-            <thead><tr><th>User</th><th>From</th><th>Terminal</th></tr></thead>
-            <tbody id="s-who"></tbody>
           </table></div>
         </div>
       </div>
@@ -243,16 +256,16 @@
     </section>
 
     <section id="view-tools" class="view" hidden>
-      <div class="panel tiles four">
-        <div><b id="tl-total">-</b><span>Tools found</span></div>
-        <div><b id="tl-running">-</b><span>Running</span></div>
-        <div><b id="tl-stopped">-</b><span>Stopped or failed</span></div>
-        <div><b id="tl-ports">-</b><span>Ports they use</span></div>
+      <div class="stats">
+        <div class="stat"><b id="tl-total">-</b><span>Tools found</span></div>
+        <div class="stat t-ok"><b id="tl-running">-</b><span>Running</span></div>
+        <div class="stat t-bad"><b id="tl-stopped">-</b><span>Stopped or failed</span></div>
+        <div class="stat t-info"><b id="tl-ports">-</b><span>Ports they use</span></div>
       </div>
       <div class="panel">
         <h2>Installed tools and services</h2>
         <div class="toolbar">
-          <input id="tool-filter" placeholder="Search tools (docker, jenkins, nginx...)">
+          <input id="tool-filter" type="search" placeholder="Search tools (docker, jenkins, nginx...)" aria-label="Search tools">
           <div class="chips" id="tool-states">
             <button type="button" data-state="" class="on">All</button>
             <button type="button" data-state="running">Running</button>
@@ -278,16 +291,16 @@
     </section>
 
     <section id="view-ports" class="view" hidden>
-      <div class="panel tiles four">
-        <div><b id="p-total">-</b><span>Listening ports</span></div>
-        <div><b id="p-network">-</b><span>Listening on the network</span></div>
-        <div><b id="p-local">-</b><span>This server only</span></div>
-        <div><b id="p-split">-</b><span>TCP / UDP</span></div>
+      <div class="stats">
+        <div class="stat"><b id="p-total">-</b><span>Listening ports</span></div>
+        <div class="stat t-warn"><b id="p-network">-</b><span>Listening on the network</span></div>
+        <div class="stat t-ok"><b id="p-local">-</b><span>This server only</span></div>
+        <div class="stat t-info"><b id="p-split">-</b><span>TCP / UDP</span></div>
       </div>
       <div class="panel"><h2>Port map</h2><div id="port-map" class="port-map"></div></div>
       <div class="panel">
         <div class="toolbar">
-          <input id="port" type="number" min="1" max="65535" placeholder="Check a port number">
+          <input id="port" type="number" min="1" max="65535" placeholder="Check a port number" aria-label="Check a port number">
           <p id="port-result" role="status"></p>
         </div>
         <div class="scroll"><table>
@@ -300,7 +313,7 @@
 
     <section id="view-logs" class="view" hidden>
       <div class="panel">
-        <div class="toolbar"><input id="log-filter" placeholder="Search warnings and errors"><span id="log-count" class="muted"></span></div>
+        <div class="toolbar"><input id="log-filter" type="search" placeholder="Search warnings and errors" aria-label="Search logs"><span id="log-count" class="muted"></span></div>
         <div id="logs" class="scroll logs"></div>
       </div>
     </section>
@@ -317,17 +330,19 @@
       <div id="term-box" hidden>
         <div class="stage-head">
           <h2 id="term-title">Terminal</h2>
-          <button id="term-close" type="button">Close terminal</button>
+          <button id="term-close" type="button" class="chip-btn">Close terminal</button>
         </div>
         <div id="term"></div>
         <p class="muted">Closes after 30 minutes without typing. Everything started in it stops when it closes.</p>
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.13.0</footer>
+    <footer class="muted">TuxDeck 0.14.0</footer>
+    </div>
   </main>
 </div>
 <script src="/static/calm.js"></script>
+<script src="/static/density.js"></script>
 <script src="/static/rack.js"></script>
 <script src="/static/viz.js"></script>
 <script src="/static/geo.js"></script>
