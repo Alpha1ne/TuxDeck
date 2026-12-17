@@ -107,7 +107,7 @@ const Viz = (() => {
     values.forEach((v, i) => {
       const height = v ? Math.max(3, (h - 22) * v / top) : 2;
       g.fillStyle = v ? color : "#1d3150";
-      g.fillRect(i * step + 2, h - 16 - height, Math.max(2, step - 4), height);
+      g.beginPath(); g.roundRect(i * step + 2, h - 16 - height, Math.max(2, step - 4), height, Math.min(5, step / 2 - 2, height / 2)); g.fill();
     });
     g.fillStyle = "#7f93b3"; g.font = "11px system-ui, sans-serif";
     g.fillText(start, 2, h - 3);

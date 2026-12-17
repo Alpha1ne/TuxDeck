@@ -27,6 +27,22 @@ function element(tag, text, className) {
   return node;
 }
 
+// A brand logo on a light round tile. Without a logo it returns null, or a plain placeholder tile when
+// `placeholder` is set so list rows stay lined up. The files are bundled with TuxDeck (static/icons),
+// so nothing is fetched from another site.
+function logo(toolId, placeholder = false) {
+  const file = typeof TOOL_ICON === "undefined" ? "" : TOOL_ICON[toolId];
+  if (!file && !placeholder) return null;
+  const tile = element("span", undefined, file ? "tool-logo" : "tool-logo plain");
+  const img = document.createElement("img");
+  img.src = file ? `/static/icons/${file}.svg` : "/static/generic-app.svg";
+  img.alt = "";
+  img.width = img.height = 24;
+  img.decoding = "async";
+  tile.append(img);
+  return tile;
+}
+
 // rows: arrays of strings or DOM nodes.
 function fillTable(id, rows, empty) {
   const list = rows.length ? rows : [[element("span", empty, "muted")]];
@@ -79,8 +95,10 @@ function showServices() {
     && `${s.name} ${s.description || ""}`.toLowerCase().includes(wanted));
   const label = { running: "Running", exited: "Completed", inactive: "Inactive", failed: "Failed" };
   fillTable("services", shown.map((s) => {
-    const name = element("b", s.name.replace(/\.service$/, ""), "svc");
-    name.prepend(element("i", "", `led ${kindOf(s)}`));
+    const unit = s.name.replace(/\.service$/, "");
+    const name = element("b", unit, "svc");
+    const mark = logo(typeof UNIT_TOOL === "undefined" ? "" : UNIT_TOOL[unit.split("@")[0]], true);
+    name.prepend(element("i", "", `led ${kindOf(s)}`), mark);
     return [name, s.description || "", badge(label[kindOf(s)], kindOf(s))];
   }), "No matching services");
 }
@@ -126,7 +144,7 @@ function showTools() {
     card.dataset.tool = t.id;
     card.setAttribute("aria-pressed", t.id === toolOpen);
     const head = element("span", undefined, "tool-head");
-    head.append(element("b", t.name), badge(TOOL_LABEL[t.status], TOOL_KIND[t.status]));
+    head.append(logo(t.id) || element("span", (t.name.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase(), "avatar"), element("b", t.name), badge(TOOL_LABEL[t.status], TOOL_KIND[t.status]));
     card.append(head, element("small", t.version ? `Version ${t.version}` : "Version unknown", "tool-version"),
       element("span", t.description, "tool-about"));
     const pills = element("span", undefined, "pills");
@@ -148,8 +166,12 @@ function showTools() {
 
   showToolDetail(list.find((t) => t.id === toolOpen));
   const rows = tools ? tools.added : [];
-  fillTable("added", rows.map((a) => [element("b", a.name), a.version || "-", a.source, a.date || "-", a.by || "-",
-    element("code", a.command || "-")]), tools ? "Nothing was added by hand that TuxDeck can see" : "Scanning...");
+  fillTable("added", rows.map((a) => {
+    const name = element("b", a.name, "svc");
+    name.prepend(logo(typeof PKG_TOOL === "undefined" ? "" : PKG_TOOL[a.name], true));
+    return [name, a.version || "-", a.source, a.date || "-", a.by || "-",
+      element("code", a.command || "-")];
+  }), tools ? "Nothing was added by hand that TuxDeck can see" : "Scanning...");
   set("tool-notes", tools && tools.notes.length ? tools.notes.join(" ") : "");
 }
 
@@ -190,7 +212,10 @@ function showToolDetail(tool) {
   add(tool.ports.length ? detail("Listening ports", ports) : null);
   add(detail("How TuxDeck knows", tool.evidence.join("; ")));
 
-  const parts = [element("h2", tool.name), element("p", tool.description, "muted"), table];
+  const heading = element("h2");
+  const mark = logo(tool.id);
+  heading.append(...(mark ? [mark] : []), tool.name);
+  const parts = [heading, element("p", tool.description, "muted"), table];
   if (tool.ports.length) {
     parts.push(element("p", "Ports are matched by the tool's usual port numbers while it is running, so another program on the same port would look the same.", "muted"));
   }
@@ -451,11 +476,11 @@ function summarise() {
   $("health").className = alerts.length ? "chip bad" : "chip good";
 
   Rack.set(3, { value: !services.length ? "-" : failed.length ? `${failed.length} failed` : `${active} up`,
-    items: services.map((s) => s.active), color: failed.length ? RED : BLUE });
+    sub: services.length ? `of ${services.length} services` : "", items: services.map((s) => s.active), color: failed.length ? RED : BLUE });
   Rack.set(4, { value: ports ? `${ports.length} ports` : "-",
     items: [...new Set((ports || []).map((p) => p.port))] });
   const recent = logs.slice(-4).map((line) => line.replace(/^\S+ +\S+ +\S+ +\S+ +/, ""));
-  Rack.set(5, { value: `${logs.length} ${logs.length === 1 ? "entry" : "entries"}`, items: recent,
+  Rack.set(5, { value: `${logs.length} ${logs.length === 1 ? "entry" : "entries"}`, sub: logs.length ? "newest at the bottom" : "all quiet", items: recent,
     color: logs.length ? AMBER : BLUE });
 }
 
@@ -501,10 +526,14 @@ function update(next) {
   const swap = data.swap_total ? 100 * data.swap_used / data.swap_total : 0;
   Viz.setTowers([...shownCores, { label: "RAM", value: data.ram_percent, hue: 258 },
     { label: "Swap", value: swap, hue: 175 }, { label: "Disk", value: data.disk_percent, hue: 220 }]);
+  const subs = [`${cores.length} ${cores.length === 1 ? "core" : "cores"} · load ${data.load[0].toFixed(2)}`,
+    `${bytes(data.ram_used)} of ${bytes(data.ram_total)}`, `${bytes(data.disk_used)} of ${bytes(data.disk_total)}`];
   ["cpu", "ram", "disk"].forEach((name, i) => {
     const value = data[`${name}_percent`];
-    Rack.set(i, { value: `${value}%`, load: value, color: level(value) });
+    Rack.set(i, { value: `${Math.round(value)}%`, load: value, color: level(value), sub: subs[i], ...(i === 0 ? { items: cores } : {}) });
   });
+  Rack.set(4, { sub: `↓ ${rate(data.net_in)}  ↑ ${rate(data.net_out)}`, act: Math.max(share("in"), share("out")) / 100 });
+  Rack.host(data.host);
 
   if (data.system) showSystem(data.system);
   if (data.processes) {

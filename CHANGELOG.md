@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0
+- Redesigned 3D server rack: graphite cabinet with mounting rails, glass door, roof fans and name plate
+- Every unit shows real hardware: per-core CPU load meters with spinning fans, memory modules lit by
+  usage, drive bays with a capacity bar, a 64-lamp service matrix, RJ45/SFP ports with traffic lights
+  and a colour-coded log console
+- Stack light on top shows the worst status; floor reflection, vented tile, rising warm air and cables
+- Hover pulls a unit out and shows a detail line; new Expand / Collapse button (Esc closes)
+- Softer, rounder look across every page: larger card corners, glowing round badges on the number cards,
+  rounded row-style tables, round tool avatars and rounded chart bars
+- Real brand logos on the Tools page (62 tools, from Docker and Jenkins to Python and Terraform), in the tool
+  detail, on matching rows of the Services page and in the "Software added by people" table. Other rows get
+  a neutral placeholder so lists stay lined up. The logos are bundled, so nothing loads from another site
+- Faster drawing: unit pictures are cached, live parts redraw at a capped frame rate, and Motion off
+  still cuts the CPU use by more than half
+
 ## 0.14.0
 - Compact layout by default (smaller text, tighter rows and padding) plus a Compact / Comfortable switch that is remembered
 - Slim stat strips replace the large circles on Services, Ports, Tools and Security

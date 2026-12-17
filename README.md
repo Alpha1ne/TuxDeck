@@ -8,7 +8,7 @@ A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your n
 account, then monitor the server, check its security, see which tools and services run on it, and
 open a terminal, all from a browser. See the [changelog](CHANGELOG.md) for what changed in each version.
 
-> **Status:** version 0.14.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.15.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -34,7 +34,10 @@ Shown with sample data.
 **Monitor**
 - Compact live gauges with sparklines for CPU (per core), memory, disk, network traffic and load average.
   Charts have axes and units, and a hover read-out shows the exact value at any moment
-- A rotatable 3D server rack and 3D resource towers driven by live data. Hover a rack unit for its
+- A detailed, rotatable 3D server rack and 3D resource towers driven by live data: per-core CPU meters
+  and spinning fans, memory modules, drive bays, a 64-lamp service matrix, network ports with traffic
+  lights, a log console, a stack light showing the worst status, a glass door and a floor reflection.
+  The **Expand** button shows it full width (Esc closes). Hover a rack unit for its
   figures, click Services, Network or Logs to open that page. The rack glows amber or red when
   something needs attention
 - System details, busiest processes (command names only), service health and a "needs attention" list
@@ -47,6 +50,8 @@ Shown with sample data.
 - Finds about 75 well-known tools (Docker, Jenkins, Ansible, Terraform, nginx, databases, monitoring and
   security tools, languages and more) and shows each one's status, version, service details, the ports it
   uses and how TuxDeck knows it is there. Docker containers are listed when your account may see them
+- Shows the real logo of each tool (62 of them) on the cards, the detail view, matching Services rows and the
+  added-software table. The logos are bundled with TuxDeck, so no page loads anything from another site
 - A second table lists software that people installed on purpose (apt history and snaps)
 
 **Security**
@@ -101,7 +106,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.14.0_all.deb
+sudo apt install ./tuxdeck_0.15.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -304,9 +309,10 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `app/alerts.py` | Telegram and email alerts (`tuxdeck-alerts` command) |
 | `app/geo.py` | Offline country lookup |
 | `app/inventory.py` | Finds installed tools and services (the list of known tools is `CATALOG`) |
-| `static/` | Web page (`calm.js` the motion switch, `rack.js` draws the rack, `viz.js` the charts and towers, `globe.js` the attacker globe, `terminal.js` the terminal) |
+| `static/` | Web page (`calm.js` the motion switch, `rack.js` draws the rack scene, `rack-art.js` paints the unit faces, `viz.js` the charts and towers, `globe.js` the attacker globe, `terminal.js` the terminal) |
 | `static/geo.js` | Generated map data for the globe (`tools/make_map_data.py`) |
 | `static/vendor/` | xterm.js terminal library (MIT) |
+| `static/icons/`, `static/icons.js` | Brand logos and the lists that match tools, services and packages to them (rebuild with `packaging/build-icons.sh`; see `static/icons/NOTICE.txt`) |
 | `install.sh`, `uninstall.sh` | Script-based setup and removal |
 | `packaging/install-deps.sh` | Builds the private Python environment (used by both install methods) |
 | `requirements.txt`, `requirements-geo.txt` | Python libraries; the second one (country lookup) is optional |
@@ -350,3 +356,7 @@ Update later with `sudo apt update && sudo apt upgrade`.
 ## License
 
 [MIT](LICENSE)
+
+The brand logos in `static/icons/` come from [Simple Icons](https://simpleicons.org) (CC0) and
+[dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache 2.0). Each logo is a trademark of its owner;
+TuxDeck is not affiliated with or endorsed by them and shows a logo only to help you recognise software on your own server.

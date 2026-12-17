@@ -104,6 +104,7 @@
             <h2>Server rack</h2>
             <span class="muted hint">Drag to rotate</span>
             <button id="reset-view" type="button" class="chip-btn">Reset view</button>
+            <button id="expand-rack" type="button" class="chip-btn" aria-pressed="false" title="Show the rack larger (Esc to close)">Expand</button>
           </div>
           <div class="fill"><canvas id="rack" aria-label="3D view of the server; the same figures are listed in the panels"></canvas></div>
         </div>
@@ -126,8 +127,8 @@
             <div class="stats mini">
               <div class="stat t-bad"><b id="o-failed">-</b><span>Failed SSH</span></div>
               <div class="stat t-ok"><b id="o-success">-</b><span>SSH logins</span></div>
-              <div class="stat t-info"><b id="o-ports">-</b><span>Network ports</span></div>
-              <div class="stat t-idle"><b id="o-sessions">-</b><span>Open sessions</span></div>
+              <div class="stat t-info"><b id="o-ports">-</b><span>Open ports</span></div>
+              <div class="stat t-idle"><b id="o-sessions">-</b><span>Sessions</span></div>
             </div>
           </div>
           <div class="panel grow"><h2>Needs attention</h2><ul id="alerts" class="alerts"></ul></div>
@@ -337,18 +338,20 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.14.0</footer>
+    <footer class="muted">TuxDeck 0.15.0</footer>
     </div>
   </main>
 </div>
 <script src="/static/calm.js"></script>
 <script src="/static/density.js"></script>
+<script src="/static/rack-art.js"></script>
 <script src="/static/rack.js"></script>
 <script src="/static/viz.js"></script>
 <script src="/static/geo.js"></script>
 <script src="/static/globe.js"></script>
 <script src="/static/vendor/xterm.js"></script>
 <script src="/static/vendor/addon-fit.js"></script>
+<script src="/static/icons.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/terminal.js"></script>
 </body>
