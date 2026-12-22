@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0
+- New **Firewall** page: ufw rules in order, with TuxDeck blocks marked (read only, through the root helper)
+- New **Servers** page: add other TuxDeck servers (saved in your browser) and see online or offline, reply time,
+  trusted or self-signed certificate and its fingerprint; each check is made from this server and sends no password
+- `tuxdeck-https`: trusted HTTPS certificate from Let's Encrypt using a free DuckDNS name and the DNS challenge, so a
+  LAN-only server works. The token is typed hidden and kept root-only
+- The browser may now send a longer message for the server list (still capped); other messages keep the 200 character limit
+
 ## 0.17.0
 - Services: **Start, Stop and Restart** buttons with a confirm dialog, for accounts in the sudo or admin group.
   They run through the existing root helper, which refuses TuxDeck itself, ssh, networking, dbus, systemd and login services

@@ -295,6 +295,18 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.helper.from_browser, ['{"range": 7}'])
             self.assertEqual(len(server.sessions), 1)  # still logged in
 
+    def test_server_list_may_be_longer_but_other_messages_stay_short(self):
+        ws, session = login(self.client)
+        self.addCleanup(leave, ws)
+        session.receive_json()
+        session.receive_json()
+        probe = '{"probe":[' + ",".join('{"host":"server%02d.example.com","port":9443}' % i for i in range(20)) + "]}"
+        self.assertGreater(len(probe), 200)
+        session.send_text(probe)
+        session.send_text('{"range":7,"pad":"' + "x" * 300 + '"}')  # too long: dropped
+        time.sleep(0.4)
+        self.assertEqual(self.helper.from_browser, [probe])
+
     def test_idle_logout_can_be_turned_off_and_bad_values_fall_back(self):
         for value, expected in (("0", 0.0), ("junk", 900.0), ("-5", 0.0), ("30", 1800.0)):
             with mock.patch.dict(os.environ, {"TUXDECK_IDLE_MINUTES": value}):

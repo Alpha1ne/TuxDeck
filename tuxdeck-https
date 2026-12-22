@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Gets a trusted HTTPS certificate for TuxDeck from Let's Encrypt, using a free DuckDNS name.
+#
+#   sudo tuxdeck-https setup     ask for the name and token, get the certificate, switch TuxDeck to it
+#   sudo tuxdeck-https status    show the name and when the certificate ends
+#   sudo tuxdeck-https remove    go back to the self-signed certificate
+#
+# It uses certbot (from your distro) with the "DNS challenge": it proves you own the name by putting a text
+# record on DuckDNS, so the server does NOT need to be reachable from the internet (a LAN-only server works).
+# The DuckDNS token is typed hidden, kept in /etc/tuxdeck/duckdns.conf (root only) and is never put on a
+# command line. certbot renews the certificate by itself and the deploy step reloads TuxDeck.
+set -euo pipefail
+CONF=/etc/tuxdeck/duckdns.conf
+CERTS=/etc/tuxdeck
+NAME_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.duckdns\.org$'
+SELF="$(readlink -f "$0")"
+
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "Run with sudo."; exit 1; }; }
+
+# Send one request to DuckDNS. The URL (which holds the token) goes in on stdin, so `ps` never shows it.
+duck() {  # $1 = query string after the token, e.g. "txt=abc" or "clear=true"
+    # shellcheck disable=SC1090
+    . "$CONF"
+    printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&%s"\n' "${DOMAIN%.duckdns.org}" "$TOKEN" "$1" \
+        | curl -fsS --max-time 30 -K - -o /dev/stdout
+}
+
+case "${1:-}" in
+hook-auth)      # called by certbot with CERTBOT_VALIDATION set
+    [ -n "${CERTBOT_VALIDATION:-}" ] || exit 1
+    [ "$(duck "txt=${CERTBOT_VALIDATION}&verbose=false")" = "OK" ] || { echo "DuckDNS refused the record. Check the token."; exit 1; }
+    sleep 40 ;;     # give the record time to spread before Let's Encrypt looks
+hook-cleanup)
+    duck "txt=removed&clear=true" >/dev/null || true ;;
+hook-deploy)    # called by certbot after each new certificate
+    . "$CONF"
+    live="/etc/letsencrypt/live/$DOMAIN"
+    install -m 644 "$live/fullchain.pem" "$CERTS/cert.pem"
+    install -m 640 -o root -g tuxdeck "$live/privkey.pem" "$CERTS/key.pem"
+    systemctl restart tuxdeck ;;
+setup)
+    need_root
+    command -v apt-get >/dev/null || command -v dnf >/dev/null || { echo "Needs apt or dnf to install certbot."; exit 1; }
+    read -rp "Your DuckDNS name (for example myserver.duckdns.org): " DOMAIN </dev/tty
+    DOMAIN="$(echo "$DOMAIN" | tr 'A-Z' 'a-z' | tr -d ' ')"
+    [[ "$DOMAIN" =~ $NAME_RE ]] || { echo "That does not look like name.duckdns.org. Nothing changed."; exit 1; }
+    read -rsp "DuckDNS token (hidden, from duckdns.org): " TOKEN </dev/tty; echo
+    [[ "$TOKEN" =~ ^[0-9a-fA-F-]{20,64}$ ]] || { echo "That does not look like a DuckDNS token. Nothing changed."; exit 1; }
+    read -rp "Email for expiry notices from Let's Encrypt (optional): " EMAIL </dev/tty
+    umask 077
+    printf 'DOMAIN=%s\nTOKEN=%s\n' "$DOMAIN" "$TOKEN" > "$CONF"
+    chmod 600 "$CONF"; unset TOKEN
+    if ! command -v certbot >/dev/null; then
+        if command -v apt-get >/dev/null; then apt-get install -y certbot; else dnf install -y certbot; fi
+    fi
+    mail=(--register-unsafely-without-email)
+    [ -z "$EMAIL" ] || mail=(-m "$EMAIL")
+    certbot certonly --manual --preferred-challenges dns --non-interactive --agree-tos "${mail[@]}" \
+        --manual-auth-hook "$SELF hook-auth" --manual-cleanup-hook "$SELF hook-cleanup" \
+        --deploy-hook "$SELF hook-deploy" -d "$DOMAIN"
+    echo
+    echo "Done. Open: https://$DOMAIN:9443"
+    echo "The name must point at this server: in duckdns.org set its address to this server's IP"
+    echo "(a private address such as 192.168.x.x works for use inside your network)."
+    echo "To change the token later, run setup again. To undo all this: sudo tuxdeck-https remove" ;;
+status)
+    need_root
+    [ -f "$CONF" ] || { echo "Not set up. Run: sudo tuxdeck-https setup"; exit 0; }
+    . "$CONF"; echo "Name: $DOMAIN"
+    openssl x509 -in "$CERTS/cert.pem" -noout -subject -issuer -enddate ;;
+remove)
+    need_root
+    [ -f "$CONF" ] && . "$CONF" && certbot delete --non-interactive --cert-name "$DOMAIN" || true
+    rm -f "$CONF" "$CERTS/cert.pem" "$CERTS/key.pem"
+    SAN="DNS:$(hostname)"; for ip in $(hostname -I 2>/dev/null); do SAN="$SAN,IP:$ip"; done
+    openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$(hostname)" -addext "subjectAltName=$SAN" \
+        -keyout "$CERTS/key.pem" -out "$CERTS/cert.pem" 2>/dev/null
+    chown root:tuxdeck "$CERTS/key.pem"; chmod 640 "$CERTS/key.pem"; chmod 644 "$CERTS/cert.pem"
+    systemctl restart tuxdeck
+    echo "Back to the self-signed certificate. Also consider regenerating your DuckDNS token." ;;
+*)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

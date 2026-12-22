@@ -2,7 +2,7 @@
 # Builds tuxdeck_<version>_all.deb in the project folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=0.17.0
+VERSION=0.18.0
 umask 022
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
@@ -14,9 +14,10 @@ cp requirements.txt requirements-geo.txt packaging/install-deps.sh "$ROOT/opt/tu
 cp tuxdeck.service tuxdeck-session.socket tuxdeck-session@.service tuxdeck-alerts.service tuxdeck-alerts.timer tuxdeck-history.service \
    tuxdeck-admin.socket tuxdeck-admin@.service tuxdeck-admin-restore.service "$ROOT/lib/systemd/system/"
 cp tuxdeck-alerts "$ROOT/usr/bin/tuxdeck-alerts"
+cp tuxdeck-https "$ROOT/usr/bin/tuxdeck-https"
 cp pam/debian "$ROOT/etc/pam.d/tuxdeck"
 chmod -R u=rwX,go=rX "$ROOT/opt" "$ROOT/lib" "$ROOT/etc" "$ROOT/usr"
-chmod 755 "$ROOT/usr/bin/tuxdeck-alerts"
+chmod 755 "$ROOT/usr/bin/tuxdeck-alerts" "$ROOT/usr/bin/tuxdeck-https"
 echo /etc/pam.d/tuxdeck > "$ROOT/DEBIAN/conffiles"
 
 cat > "$ROOT/DEBIAN/control" <<CONTROL

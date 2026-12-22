@@ -4,7 +4,7 @@
 systemd starts this as root for each connection to /run/tuxdeck-admin.sock. Only the TuxDeck web service
 (user `tuxdeck`) can open that socket. It reads ONE JSON line and answers with ONE JSON line:
 
-    {"action": "status" | "ban" | "unban" | "start" | "stop" | "restart", "unit": "name.service", "user": "<logged-in user>", "ip": "<address>", "client": "<browser address>"}
+    {"action": "status" | "rules" | "ban" | "unban" | "start" | "stop" | "restart", "unit": "name.service", "user": "<logged-in user>", "ip": "<address>", "client": "<browser address>"}
 
 start, stop and restart act on one systemd service, never on TuxDeck itself or on services whose loss would lock
 the server (ssh, networking, dbus, systemd, login). It does nothing else. It cannot run a command, read a file or open a shell for the caller. Every address is
@@ -35,6 +35,7 @@ USER = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
 COMMENT = "tuxdeck-ban"
 UNIT = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}\.service$")
 SERVICE_ACTIONS = ("start", "stop", "restart")
+RULE = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
 # Services the dashboard will not touch: its own, remote access, networking and the parts of systemd.
 PROTECTED = re.compile(r"^(tuxdeck.*|ssh|sshd|openssh.*|dbus.*|systemd-.*|user@.*|user-runtime-dir@.*|getty.*|serial-getty.*|"
                        r"networking|network|networkd-dispatcher|NetworkManager.*|wpa_supplicant.*|polkit|rsyslog|cloud-init.*)"
@@ -229,6 +230,33 @@ def public(bans):
 
 
 # ---- requests
+def parse_ufw(text):
+    """`ufw status numbered` -> {"active": bool, "rules": [{n, to, action, from, note}]}."""
+    lines = text.splitlines()
+    active = any(l.strip().lower() == "status: active" for l in lines)
+    rules = []
+    for line in lines:
+        m = RULE.match(line.strip())
+        if not m:
+            continue
+        body, _, note = m.group(2).partition(" # ")
+        parts = re.split(r"\s{2,}", body.strip())
+        if len(parts) < 3:
+            continue
+        rules.append({"n": int(m.group(1)), "to": parts[0][:60], "action": parts[1][:20], "from": " ".join(parts[2:])[:60],
+                      "note": note.strip()[:60]})
+    return {"active": active, "rules": rules[:500]}
+
+
+def firewall_rules():
+    if not shutil.which("ufw"):
+        return {"tool": "", "active": False, "rules": []}
+    process = run(["ufw", "status", "numbered"])
+    if process.returncode != 0:
+        raise AdminError(f"ufw status failed: {first_line(process)}")
+    return {"tool": "ufw", **parse_ufw(process.stdout)}
+
+
 def clean_unit(text):
     """A service name that may be controlled, or an AdminError."""
     if not isinstance(text, str) or not UNIT.match(text) or text.startswith("-"):
@@ -248,11 +276,13 @@ def control_service(action, unit, user):
 
 def handle(request, now=None):
     action, user = request.get("action"), request.get("user")
-    if action not in ("status", "ban", "unban") + SERVICE_ACTIONS:
+    if action not in ("status", "ban", "unban", "rules") + SERVICE_ACTIONS:
         raise AdminError("Unknown request.")
     if not is_admin(user):
         return {"ok": True, "can": False,
                 "error": "Blocking addresses and controlling services need an account in the sudo group that may log in to TuxDeck."}
+    if action == "rules":
+        return {"ok": True, "can": True, "firewall": firewall_rules()}
     if action in SERVICE_ACTIONS:
         return control_service(action, clean_unit(request.get("unit")), user)
     bans = load()

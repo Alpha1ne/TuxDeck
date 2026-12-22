@@ -8,7 +8,7 @@ A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your n
 account, then monitor the server, check its security, see which tools and services run on it, and
 open a terminal, all from a browser. See the [changelog](CHANGELOG.md) for what changed in each version.
 
-> **Status:** version 0.17.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.18.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -36,6 +36,10 @@ Shown with sample data.
 ![Schedule page](docs/schedule.png)
 
 ![Users page](docs/users.png)
+
+![Firewall page](docs/firewall.png)
+
+![Servers page](docs/servers.png)
 
 ![Tools and services page with Docker details](docs/tools.png)
 
@@ -67,6 +71,9 @@ Shown with sample data.
 - A second table lists software that people installed on purpose (apt history and snaps)
 
 **Server management**
+- **Firewall** page: your ufw rules in order, with TuxDeck's own blocks marked (read only; sudo or admin accounts)
+- **Servers** page: a list of your other TuxDeck servers (kept in your browser) with online or offline, reply time,
+  certificate type and fingerprint, plus an Open button. It checks from the server, and sends no passwords
 - **Services**: start, stop or restart a service with a confirm step (sudo or admin accounts; TuxDeck, ssh,
   networking and other lock-out services are protected)
 - **Docker**, **Schedule** (systemd timers and cron) and **Users** pages, all read only
@@ -135,7 +142,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.17.0_all.deb
+sudo apt install ./tuxdeck_0.18.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -254,6 +261,24 @@ IPv4 only, so IPv6 and private addresses are listed as "no country". Drag the gl
 This product includes GeoLite2 data created by MaxMind, available from <https://www.maxmind.com>.
 Map shapes: [Natural Earth](https://www.naturalearthdata.com) via world-atlas (ISC). Country positions:
 [mledoze/countries](https://github.com/mledoze/countries) (ODbL).
+
+## Trusted HTTPS with a free DuckDNS name (no browser warning)
+
+1. Make a free name and note your token at [duckdns.org](https://www.duckdns.org), and point the name at your
+   server's address. A private address such as `192.168.1.20` works, because the certificate is proved by a DNS record,
+   not by visiting your server.
+2. Run `sudo tuxdeck-https setup` (a terminal on the server). It asks for the name and the token (typed hidden),
+   installs `certbot` from your distro, gets a Let's Encrypt certificate and switches TuxDeck to it.
+3. Open `https://yourname.duckdns.org:9443`. certbot renews it by itself.
+
+| Command | Purpose |
+|---|---|
+| `sudo tuxdeck-https setup` | Get the certificate and switch TuxDeck to it |
+| `sudo tuxdeck-https status` | Show the name and when the certificate ends |
+| `sudo tuxdeck-https remove` | Go back to the self-signed certificate |
+
+The token is kept in `/etc/tuxdeck/duckdns.conf` (root only) and never appears on a command line. A token can change
+your DuckDNS records, so regenerate it on duckdns.org if you stop using this.
 
 ## Alerts (Telegram or email)
 
@@ -386,7 +411,6 @@ Update later with `sudo apt update && sudo apt upgrade`.
 - Publish the APT repository
 - Start, stop and restart for approved services
 - Two-factor login
-- A trusted HTTPS certificate (needs a domain name)
 - Offline IPv6 country lookup
 
 ## License

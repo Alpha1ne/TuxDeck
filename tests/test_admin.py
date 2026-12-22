@@ -271,3 +271,38 @@ class ServiceControl(Base):
         self.answers.append(done(5, err="Unit foo.service not found."))
         with self.assertRaises(admin.AdminError):
             self.req("start", "foo.service")
+
+
+UFW = """Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    Anywhere
+[ 2] 9443/tcp                   ALLOW IN    192.168.1.0/24
+[ 3] Anywhere                   DENY IN     8.8.8.8                    # tuxdeck-ban
+[ 4] 22/tcp (v6)                ALLOW IN    Anywhere (v6)
+"""
+
+
+class FirewallView(Base):
+    def test_parse_rules(self):
+        out = admin.parse_ufw(UFW)
+        self.assertTrue(out["active"])
+        self.assertEqual([r["n"] for r in out["rules"]], [1, 2, 3, 4])
+        self.assertEqual(out["rules"][1]["from"], "192.168.1.0/24")
+        self.assertEqual(out["rules"][2]["note"], "tuxdeck-ban")
+        self.assertEqual(out["rules"][3]["to"], "22/tcp (v6)")
+
+    def test_inactive(self):
+        out = admin.parse_ufw("Status: inactive\n")
+        self.assertFalse(out["active"])
+        self.assertEqual(out["rules"], [])
+
+    def test_rules_need_admin_and_run_one_read_only_command(self):
+        with mock.patch.object(admin.shutil, "which", return_value="/usr/sbin/ufw"):
+            self.answers.append(done(0, UFW))
+            reply = admin.handle({"action": "rules", "user": "deck"})
+        self.assertEqual(len(reply["firewall"]["rules"]), 4)
+        self.assertEqual(self.commands, [(["ufw", "status", "numbered"], None)])
+        with mock.patch.object(admin, "is_admin", return_value=False):
+            self.assertFalse(admin.handle({"action": "rules", "user": "x"})["can"])

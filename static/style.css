@@ -392,3 +392,8 @@ dialog h3 { margin: 0 0 0.6em; }
 .attack-card ul { list-style: disc; }
 .row-actions { display: inline-flex; gap: 0.4em; }
 td code { font-size: 0.92em; color: var(--soft); }
+.inline-form { display: flex; flex-wrap: wrap; gap: 0.5em; }
+.inline-form input { background: rgba(8, 16, 32, 0.7); color: var(--ink); border: 1px solid var(--line); border-radius: 99px; padding: 0.35em 0.9em; font: inherit; min-width: 9em; }
+.inline-form input[type=number] { width: 6em; min-width: 0; }
+.inline-form button, #srv-refresh { border-radius: 99px; }
+td a.badge { text-decoration: none; }

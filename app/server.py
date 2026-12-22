@@ -18,7 +18,7 @@ from . import geo
 BASE = Path(__file__).resolve().parent.parent
 HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
 ADMIN_HELPER = os.environ.get("TUXDECK_ADMIN_SOCKET", "/run/tuxdeck-admin.sock")  # blocks addresses, see admin.py
-ADMIN_ACTIONS = ("status", "ban", "unban", "start", "stop", "restart")
+ADMIN_ACTIONS = ("status", "rules", "ban", "unban", "start", "stop", "restart")
 WINDOW = 300               # seconds that a failed login is remembered
 MAX_FAILURES = 5           # failed logins per address (an IPv6 /64 counts as one address)
 MAX_NAME_FAILURES = 20     # failed logins for one typed username, from anywhere
@@ -230,7 +230,7 @@ async def run_until_first_ends(*coroutines):
 
 async def ask_admin(action, ip, user, client, unit=None):
     """Pass one request to the firewall helper (a separate program with the rights this server lacks)."""
-    gone = {"ok": action == "status", "can": False,
+    gone = {"ok": action in ("status", "rules"), "can": False,
             "error": "The firewall helper is not running (systemctl status tuxdeck-admin.socket)."}
     body = {"action": action, "ip": ip, "user": user, "client": client}
     if unit is not None:
@@ -250,7 +250,7 @@ async def ask_admin(action, ip, user, client, unit=None):
         writer.close()
     if not isinstance(reply, dict):
         return {"ok": False, "error": "The firewall helper did not answer."}
-    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action") if k in reply}
+    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action", "firewall") if k in reply}
 
 
 async def relay_admin(ws, message):
@@ -293,7 +293,9 @@ async def serve_dashboard(ws):
         while True:
             message = await ws.receive_text()  # e.g. {"range": 7}; the bridge checks it
             last_active = time.monotonic()  # the page only sends messages while someone is using it
-            if message != PING and len(message) <= 200 and "\n" not in message:
+            # Most requests are tiny. The server list for the Servers page is longer (up to 20 entries).
+            limit_here = 2500 if message.startswith('{"probe"') else 200
+            if message != PING and len(message) <= limit_here and "\n" not in message:
                 if message.startswith('{"admin"'):
                     await relay_admin(ws, message)
                 else:

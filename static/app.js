@@ -14,7 +14,7 @@ const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
 const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
 const TITLES = { overview: "Overview", services: "Services", security: "Security", tools: "Tools and services",
-  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
+  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
 const history = { cpu: [], ram: [], disk: [], in: [], out: [], load: [] };
 const percent = (v) => `${Math.round(v)}%`;
 const rate = (v) => `${bytes(v)}/s`;
@@ -508,7 +508,63 @@ function showUsers(a) {
     u.login ? u.shell : badge("No login", "inactive"), u.groups.join(", ") || "-", u.last || "never"]), "No accounts found");
 }
 
+// ---- Firewall page: ufw rules, read through the admin helper.
+function showFirewall(reply) {
+  const fw = reply.firewall;
+  const can = reply.can !== false && reply.ok !== false;
+  set("f-state", fw && fw.tool ? (fw.active ? "On" : "Off") : "-");
+  set("f-rules", fw ? fw.rules.length : "-");
+  set("f-bans", fw ? fw.rules.filter((r) => r.note === "tuxdeck-ban").length : "-");
+  set("f-note", !can ? (reply.error || "Needs an account in the sudo or admin group.")
+    : !fw ? "" : !fw.tool ? "ufw is not installed on this server, so there are no ufw rules to show."
+    : !fw.active ? "ufw is installed but switched off, so these rules are not being applied." : "");
+  fillTable("f-list", fw ? fw.rules.map((r) => [r.n, element("b", r.to),
+    badge(r.action, /ALLOW/.test(r.action) ? "running" : /LIMIT/.test(r.action) ? "exited" : "failed"), r.from,
+    r.note === "tuxdeck-ban" ? badge("TuxDeck block", "failed") : r.note || ""]) : [], can ? "No rules" : "Not available");
+}
+
+// ---- Servers page: a list kept in this browser, checked from this server by the bridge.
+let servers = [], serverResults = {};
+try { servers = JSON.parse(localStorage.getItem("tuxdeck-servers") || "[]").filter((x) => x && typeof x.host === "string").slice(0, 20); } catch (e) { servers = []; }
+function saveServers() { try { localStorage.setItem("tuxdeck-servers", JSON.stringify(servers)); } catch (e) { /* private mode: keep it in memory */ } }
+const keyOf = (x) => `${x.host}:${x.port}`;
+function checkServers() {
+  if (servers.length) sendAdmin({ probe: servers.map((x) => ({ host: x.host, port: x.port })) });
+  showServers();
+}
+function showServers(results) {
+  if (results) { serverResults = {}; for (const r of results) serverResults[keyOf(r)] = r; }
+  set("srv-note", servers.length ? "" : "No servers yet. Add the address of another TuxDeck server above (default port 9443).");
+  fillTable("srv-list", servers.map((x) => {
+    const r = serverResults[keyOf(x)];
+    const open = element("a", "Open", "badge running");
+    open.href = `https://${x.host.includes(":") ? `[${x.host}]` : x.host}:${x.port}/`;
+    open.target = "_blank"; open.rel = "noopener noreferrer";
+    const remove = element("button", "Remove", "small");
+    remove.type = "button";
+    remove.addEventListener("click", () => { servers = servers.filter((y) => keyOf(y) !== keyOf(x)); saveServers(); showServers(); });
+    const cert = r && r.up ? badge(r.trusted ? "Trusted" : "Self-signed", r.trusted ? "running" : "exited") : "-";
+    if (r && r.fingerprint) cert.title = `SHA-256 ${r.fingerprint.match(/.{2}/g).join(":")}`;
+    return [element("b", x.name || x.host), `${x.host}:${x.port}`,
+      !r ? badge("Checking...", "inactive") : r.up ? badge("Online", "running") : badge(r.error ? `Offline (${r.error})` : "Offline", "failed"),
+      r && r.up ? `${r.ms} ms` : "-", cert, r && r.up ? (r.tuxdeck ? "Yes" : "Not TuxDeck") : "-", (() => { const box = element("span", undefined, "row-actions"); box.append(open, remove); return box; })()];
+  }), "No servers yet");
+}
+$("srv-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const host = $("srv-host").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""), port = Number($("srv-port").value);
+  if (!/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(host) || !(port >= 1 && port <= 65535)) { set("srv-note", "That address or port does not look right."); return; }
+  if (servers.length >= 20) { set("srv-note", "20 servers is the most."); return; }
+  if (!servers.some((x) => keyOf(x) === `${host}:${port}`)) servers.push({ name: $("srv-name").value.trim(), host, port });
+  saveServers();
+  $("srv-name").value = ""; $("srv-host").value = "";
+  checkServers();
+});
+$("srv-refresh").addEventListener("click", checkServers);
+setInterval(() => { if (!$("view-servers").hidden && !$("dash").hidden) checkServers(); }, 60000);
+
 function showAdmin(reply) {
+  if (reply.action === "rules") { showFirewall(reply); return; }
   if (["start", "stop", "restart"].includes(reply.action)) { serviceReply(reply); return; }
   admin = {
     can: !!reply.can, backend: reply.backend || "", bans: Array.isArray(reply.bans) ? reply.bans : [],
@@ -800,6 +856,8 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
     set("page-title", TITLES[button.dataset.view] || "TuxDeck");
     if (button.dataset.view === "history") askHistory();
     if (button.dataset.view === "security" || button.dataset.view === "services") sendAdmin({ admin: "status" });
+    if (button.dataset.view === "firewall") sendAdmin({ admin: "rules" });
+    if (button.dataset.view === "servers") checkServers();
     $("views").scrollTop = 0;
     if (button.dataset.view !== "security" && secDays !== 1) setRange(1);
     drawCharts();
@@ -854,6 +912,7 @@ $("login").addEventListener("submit", (event) => {
       return;
     }
     if (reading.admin) { showAdmin(reading.admin); return; }
+    if (reading.probe) { showServers(reading.probe); return; }
     if (reading.idle) { idled = true; return; }
     if (reading.history) { showHistory(reading.history); return; }
     update(reading);

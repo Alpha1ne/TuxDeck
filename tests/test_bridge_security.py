@@ -310,3 +310,22 @@ class PageParsers(unittest.TestCase):
         self.assertTrue(deck["admin"] and deck["login"])
         self.assertFalse(rows[2]["login"])
         self.assertEqual(deck["groups"], ["sudo", "www"])
+
+
+class ServerProbe(unittest.TestCase):
+    def test_bad_entries_are_skipped_and_down_hosts_report_down(self):
+        with mock.patch.object(bridge, "probe_one", side_effect=lambda h, p: {"host": h, "port": p, "up": False}) as one:
+            out = bridge.probe_servers([{"host": "ok.example.com", "port": 9443}, {"host": "bad host;rm", "port": 1},
+                                        {"host": "x", "port": 70000}, {"host": 5, "port": 1}, "junk", {"host": "a", "port": "z"}])
+        self.assertEqual([r["host"] for r in out], ["ok.example.com"])
+        self.assertEqual(one.call_count, 1)
+
+    def test_at_most_twenty(self):
+        with mock.patch.object(bridge, "probe_one", side_effect=lambda h, p: {"host": h, "port": p, "up": True}):
+            out = bridge.probe_servers([{"host": f"h{i}", "port": 1} for i in range(50)])
+        self.assertEqual(len(out), 20)
+
+    def test_unreachable_port_returns_quickly(self):
+        out = bridge.probe_one("127.0.0.1", 1, timeout=1)
+        self.assertFalse(out["up"])
+        self.assertTrue(out["error"])

@@ -171,6 +171,16 @@ ssh, networking, dbus, systemd, login and cloud-init services are refused. **Wor
 could stop other services (for example a database or web server) while such an account is logged in. It cannot run
 other commands or change unit files. Each change is written to the journal.
 
+## Servers page and trusted HTTPS
+
+- The Servers page asks the dashboard reader (running as **you**) to open a TLS connection to each saved address and read
+  the first page. That is no more than you could do from the terminal, but it means a logged-in user can make this
+  server connect to any address and port, up to 20 per check. Limit who may log in.
+- The server list lives in the browser's local storage on the machine you use, not on the server.
+- `tuxdeck-https` stores the DuckDNS token in `/etc/tuxdeck/duckdns.conf` (root, mode 0600). Anyone with root, or a backup
+  of that file, can change your DuckDNS records. certbot's certificate and key are kept in `/etc/letsencrypt` and
+  copied to `/etc/tuxdeck`. This script has not been run against the live Let's Encrypt and DuckDNS services by me.
+
 ## Known limitations
 
 - ATT&CK tags are heuristics from SSH log lines. They point at things to look at; they are not proof.
@@ -182,7 +192,7 @@ other commands or change unit files. Each change is written to the journal.
 - Counters and sessions live in memory and reset when the web service restarts.
 - Behind a reverse proxy every visitor appears to come from the proxy's address, because forwarded-address
   headers are not trusted. Limit access at the proxy as well.
-- The certificate is self-signed unless you put TuxDeck behind your own proxy.
+- The certificate is self-signed unless you run `sudo tuxdeck-https setup` (DuckDNS) or put TuxDeck behind your own proxy.
 - The terminal is not recorded. Without `auditd`, commands are not audited.
 - The country lookup data is from June 2024 and covers IPv4 only.
 - Telegram or email alerts cannot reach you if the server is down or offline.

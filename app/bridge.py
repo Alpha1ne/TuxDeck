@@ -763,6 +763,64 @@ class SlowWorker(threading.Thread):
             time.sleep(self.every)
 
 
+# ---- Servers page: check other TuxDeck servers (the page keeps the list; this only looks, as the logged-in user).
+HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")
+
+
+def probe_one(host, port, timeout=4):
+    """Connect over TLS and report: up, milliseconds, whether the certificate is trusted, its fingerprint and
+    whether the page says TuxDeck."""
+    import hashlib
+    import ssl
+    result = {"host": host, "port": port, "up": False, "ms": None, "trusted": False, "fingerprint": "", "tuxdeck": False, "error": ""}
+    started = time.monotonic()
+    for verify in (True, False):
+        context = ssl.create_default_context()
+        if not verify:
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        try:
+            with socket.create_connection((host, port), timeout) as raw, context.wrap_socket(raw, server_hostname=host) as tls:
+                result.update(up=True, ms=int((time.monotonic() - started) * 1000), trusted=verify,
+                              fingerprint=hashlib.sha256(tls.getpeercert(True) or b"").hexdigest())
+                tls.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: tuxdeck-check\r\n\r\n".encode())
+                tls.settimeout(timeout)
+                result["tuxdeck"] = b"TuxDeck" in tls.recv(4096)
+                result["error"] = ""
+                return result
+        except ssl.SSLCertVerificationError:
+            continue
+        except (OSError, ssl.SSLError) as error:
+            result["error"] = error.__class__.__name__
+            return result
+    return result
+
+
+def probe_servers(items):
+    """Check up to 20 {host, port} entries in parallel. Bad entries are skipped."""
+    wanted = []
+    for item in items[:20] if isinstance(items, list) else []:
+        try:
+            host, port = item["host"], int(item["port"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if isinstance(host, str) and HOST.match(host) and 1 <= port <= 65535:
+            wanted.append((host, port))
+    results = [None] * len(wanted)
+
+    def work(i, host, port):
+        try:
+            results[i] = probe_one(host, port)
+        except Exception:
+            results[i] = {"host": host, "port": port, "up": False, "error": "failed"}
+
+    threads = [threading.Thread(target=work, args=(i, h, p), daemon=True) for i, (h, p) in enumerate(wanted)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(12)
+    return [r for r in results if r]
+
+
 def handle_requests(worker, state, timeout, history=None):
     """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each):
     {"range": 7} for login history, {"history": 24} for the History page. Returns False when the
@@ -780,6 +838,8 @@ def handle_requests(worker, state, timeout, history=None):
             request = json.loads(line)
             if "range" in request:
                 worker.ask_for(int(request["range"]))
+            elif "probe" in request:
+                print(json.dumps({"probe": probe_servers(request["probe"])}), flush=True)
             elif "history" in request and history:
                 print(json.dumps({"history": history.read(request["history"])}), flush=True)
         except (ValueError, KeyError, TypeError, AttributeError):
