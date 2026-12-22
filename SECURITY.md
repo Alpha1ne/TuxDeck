@@ -34,6 +34,8 @@ what you did and what happened.
 | Web app (`app/server.py`) | The `tuxdeck` system user, with almost no rights (list below) | Serve pages; talk to the login socket. It never sees the system password file |
 | Login helper (`app/session.py`) | `root`, started per connection by systemd | Check the password with PAM, drop to that user, then start the dashboard reader or the terminal. Standard library only, about 160 lines |
 | Dashboard reader (`app/bridge.py`, with `app/inventory.py`) and terminal (`app/terminal.py`) | The user who logged in | Only what that user could do over SSH |
+| History service (`app/history.py`) | The `tuxdeck-history` user in a sandboxed service | Take a reading every 30 seconds into a SQLite file that members of `tuxdeck-users` can read, not write |
+| Firewall helper (`app/admin.py`) | `root`, started per connection by systemd on `/run/tuxdeck-admin.sock` (mode 0600, owner `tuxdeck`) | Block or unblock one public address with `ufw` or its own `nftables` table. Nothing else |
 | Alerts (`app/alerts.py`) | The `tuxdeck-alerts` user in a sandboxed service | Read the journal and open ports, send Telegram or email |
 
 The web app and the login helper only talk over `/run/tuxdeck.sock` (mode 0660, group `tuxdeck`).
@@ -148,8 +150,31 @@ The installer offers to do this for the user you name.
 - Port attribution is a guess from usual port numbers. Do not use it to prove which program owns a port.
 - Text from package history, container names and files is stripped of control characters and shown as plain text.
 
+## Blocking addresses
+
+The web app asks the helper, and adds the logged-in user and the browser's address itself. The helper only
+accepts the `tuxdeck` user or root, requires that user to be in `tuxdeck-users` plus `sudo`, `admin` or `wheel`,
+and refuses private, local, multicast and reserved addresses, the server's own addresses, the address of the
+browser asking and anything in `/etc/tuxdeck/never-ban.conf`. It keeps at most 200 blocks.
+
+**Worst case:** if someone takes over the web app, they can ask for up to 200 blocks of public addresses (for
+example a DNS server) as long as a qualifying account is logged in. They cannot open ports, run commands or get
+root from the helper. Remove a block from the Security page, or delete the `inet tuxdeck` nftables table or the
+`ufw` rules commented `tuxdeck-ban`. The `ufw` path has only been tested with a simulated `ufw`, so try it on
+a harmless address first.
+
+## Controlling services
+
+The same helper also runs `systemctl start|stop|restart` for one `.service` name, for the same kind of account
+(in `tuxdeck-users` plus `sudo`, `admin` or `wheel`). Names are checked against a strict pattern, and TuxDeck,
+ssh, networking, dbus, systemd, login and cloud-init services are refused. **Worst case:** a taken-over web app
+could stop other services (for example a database or web server) while such an account is logged in. It cannot run
+other commands or change unit files. Each change is written to the journal.
+
 ## Known limitations
 
+- ATT&CK tags are heuristics from SSH log lines. They point at things to look at; they are not proof.
+- History is kept for 31 days. Anyone in `tuxdeck-users` can read it, including other users' load patterns.
 - A dashboard user in the `systemd-journal` or `adm` group can read the whole system journal, including
   other users' messages. Only add people you trust to those groups.
 - Someone who knows a username can lock that name out of the dashboard for 5 minutes by failing 20 logins.

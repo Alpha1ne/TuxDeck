@@ -2,7 +2,7 @@
 # Builds tuxdeck_<version>_all.deb in the project folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=0.15.0
+VERSION=0.17.0
 umask 022
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
@@ -11,7 +11,8 @@ mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/tuxdeck/app" "$ROOT/opt/tuxdeck/static" "$ROO
 cp app/*.py "$ROOT/opt/tuxdeck/app/"
 cp -r static/* "$ROOT/opt/tuxdeck/static/"
 cp requirements.txt requirements-geo.txt packaging/install-deps.sh "$ROOT/opt/tuxdeck/"
-cp tuxdeck.service tuxdeck-session.socket tuxdeck-session@.service tuxdeck-alerts.service tuxdeck-alerts.timer "$ROOT/lib/systemd/system/"
+cp tuxdeck.service tuxdeck-session.socket tuxdeck-session@.service tuxdeck-alerts.service tuxdeck-alerts.timer tuxdeck-history.service \
+   tuxdeck-admin.socket tuxdeck-admin@.service tuxdeck-admin-restore.service "$ROOT/lib/systemd/system/"
 cp tuxdeck-alerts "$ROOT/usr/bin/tuxdeck-alerts"
 cp pam/debian "$ROOT/etc/pam.d/tuxdeck"
 chmod -R u=rwX,go=rX "$ROOT/opt" "$ROOT/lib" "$ROOT/etc" "$ROOT/usr"
@@ -39,6 +40,7 @@ set -e
 umask 022
 id tuxdeck >/dev/null 2>&1 || adduser --system --group --no-create-home tuxdeck
 id tuxdeck-alerts >/dev/null 2>&1 || adduser --system --group --no-create-home tuxdeck-alerts
+id tuxdeck-history >/dev/null 2>&1 || adduser --system --group --no-create-home tuxdeck-history
 # Only members of this group may log in to the dashboard (checked by PAM).
 getent group tuxdeck-users >/dev/null || addgroup --system tuxdeck-users
 # Stop the old version while its Python environment is rebuilt (nothing to stop on a first install).
@@ -60,6 +62,10 @@ if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     systemctl enable tuxdeck-session.socket
     systemctl restart tuxdeck-session.socket
+    systemctl enable tuxdeck-admin.socket tuxdeck-admin-restore.service
+    systemctl restart tuxdeck-admin.socket
+    systemctl enable tuxdeck-history
+    systemctl restart tuxdeck-history
     systemctl enable tuxdeck
     systemctl restart tuxdeck
 fi
@@ -74,7 +80,8 @@ cat > "$ROOT/DEBIAN/prerm" <<'PRERM'
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now tuxdeck tuxdeck-session.socket tuxdeck-alerts.timer || true
+    systemctl disable --now tuxdeck tuxdeck-session.socket tuxdeck-alerts.timer tuxdeck-history tuxdeck-admin.socket tuxdeck-admin-restore.service || true
+    nft delete table inet tuxdeck 2>/dev/null || true
 fi
 PRERM
 
@@ -86,9 +93,10 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     [ -d /run/systemd/system ] && systemctl daemon-reload || true
 fi
 if [ "$1" = "purge" ]; then
-    rm -rf /etc/tuxdeck /var/lib/tuxdeck-alerts
+    rm -rf /etc/tuxdeck /var/lib/tuxdeck-alerts /var/lib/tuxdeck-history /var/lib/tuxdeck-admin
     deluser --system tuxdeck >/dev/null 2>&1 || true
     deluser --system tuxdeck-alerts >/dev/null 2>&1 || true
+    deluser --system tuxdeck-history >/dev/null 2>&1 || true
     delgroup --system tuxdeck-users >/dev/null 2>&1 || true
 fi
 POSTRM

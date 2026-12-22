@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.17.0
+- Services: **Start, Stop and Restart** buttons with a confirm dialog, for accounts in the sudo or admin group.
+  They run through the existing root helper, which refuses TuxDeck itself, ssh, networking, dbus, systemd and login services
+- New **Docker** page (read only): containers with state and ports, and images; says clearly when Docker is missing or
+  the account is not in the docker group
+- New **Schedule** page: systemd timers and cron jobs (your crontab, /etc/crontab and /etc/cron.d)
+- New **Users** page: root and normal accounts, who has admin rights, who can log in, groups and last login
+
+## 0.16.0
+- New **History** page with 1 hour, 6 hours, 24 hours, 7 days and 30 days charts of CPU, memory, disk, load and
+  network, read from a new background service (`tuxdeck-history`, a reading every 30 seconds, 31 days kept)
+- Security: MITRE ATT&CK tags (T1110.001, T1110.003, T1078) on each source address, a "techniques seen" panel with
+  advice, and the tags in the CSV and JSON exports
+- Security: one-click **Block** with a confirm dialog, a Blocked addresses list with Unblock, through a new
+  narrow root helper (`tuxdeck-admin`) using ufw or a private nftables table. Never blocks private, own or
+  listed addresses (`/etc/tuxdeck/never-ban.conf`); at most 200 blocks; restored at boot
+- Security: printable one-file **HTML report**
+- New **Updates** page: waiting apt updates (security first), restart needed, package list age, automatic
+  updates on or off and recent package changes
+- Installers and the `.deb` set up and remove the new users, units and data folders
+
 ## 0.15.0
 - Redesigned 3D server rack: graphite cabinet with mounting rails, glass door, roof fans and name plate
 - Every unit shows real hardware: per-core CPU load meters with spinning fans, memory modules lit by

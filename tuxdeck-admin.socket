@@ -1,0 +1,14 @@
+[Unit]
+Description=TuxDeck firewall helper socket
+
+[Socket]
+# Only the dashboard's web service (user tuxdeck) can talk to the helper.
+ListenStream=/run/tuxdeck-admin.sock
+SocketUser=tuxdeck
+SocketGroup=tuxdeck
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

@@ -8,7 +8,7 @@ A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your n
 account, then monitor the server, check its security, see which tools and services run on it, and
 open a terminal, all from a browser. See the [changelog](CHANGELOG.md) for what changed in each version.
 
-> **Status:** version 0.15.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.17.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -24,6 +24,18 @@ Shown with sample data.
 ![Ports page](docs/ports.png)
 
 ![Security panel with hygiene checks, history and the attacker globe](docs/security.png)
+
+![History page](docs/history.png)
+
+![ATT&CK techniques and blocked addresses](docs/security-attack.png)
+
+![Updates page](docs/updates.png)
+
+![Docker page](docs/docker.png)
+
+![Schedule page](docs/schedule.png)
+
+![Users page](docs/users.png)
 
 ![Tools and services page with Docker details](docs/tools.png)
 
@@ -54,12 +66,29 @@ Shown with sample data.
   added-software table. The logos are bundled with TuxDeck, so no page loads anything from another site
 - A second table lists software that people installed on purpose (apt history and snaps)
 
+**Server management**
+- **Services**: start, stop or restart a service with a confirm step (sudo or admin accounts; TuxDeck, ssh,
+  networking and other lock-out services are protected)
+- **Docker**, **Schedule** (systemd timers and cron) and **Users** pages, all read only
+
+**History and updates**
+- **History** page: CPU, memory, disk, load and network for 1 hour up to 30 days, kept by a small background
+  service (a reading every 30 seconds, 31 days kept), with gaps shown honestly and the busiest moments dashed
+- **Updates** page (apt systems): waiting updates with security ones first, whether a restart is needed, when the
+  package list was refreshed, whether automatic security updates are on, and recent package changes. It only
+  shows; it never installs anything
+
 **Security**
 - Failed SSH attempts by source address, successful logins and who is logged in now, with brute-force
   flags mapped to MITRE ATT&CK
 - Server hygiene checks: pending security updates, firewall, fail2ban, SSH root and password login, who has
   admin rights and account safety, each marked fix, review, info or OK
-- History for 24 hours, 7 days or 30 days, with CSV and JSON export for reports
+- Each technique TuxDeck recognises (T1110.001 Password Guessing, T1110.003 Password Spraying, T1078 Valid
+  Accounts) is tagged on the source address and explained with what to do about it
+- **Block an address** with one click and a confirm step (needs a `sudo` or `admin` account). It uses `ufw`
+  when that is on, otherwise its own `nftables` table. Public addresses only; never your own address or the
+  server's. Every block is listed and can be undone, and survives a reboot
+- History for 24 hours, 7 days or 30 days, with CSV, JSON and a printable **HTML report** for reports
 - A rotating 3D globe marking the countries failed logins come from (offline lookup)
 - Alerts by Telegram or email for brute force, a login after failures, a new open port and failed `sudo`
 
@@ -106,7 +135,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.15.0_all.deb
+sudo apt install ./tuxdeck_0.17.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -156,7 +185,14 @@ flowchart TD
     R --> S["systemctl, loginctl, ss"]
     R --> J["journalctl"]
     R --> T["inventory.py<br/>tools and services finder"]
+    R -->|read only| D[("history.db<br/>tuxdeck-history service")]
+    W -->|"/run/tuxdeck-admin.sock"| A["admin.py<br/>root: block or unblock one address"]
 ```
+
+The history service and the firewall helper are separate small services, so the web app itself still has no
+rights. The helper only accepts `status`, `ban` and `unban` for one address, from the web app, for a logged-in
+account in `sudo`, `admin` or `wheel`. Addresses that must never be blocked can be listed in
+`/etc/tuxdeck/never-ban.conf`, one per line.
 
 ## Tools and services page
 

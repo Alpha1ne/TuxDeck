@@ -99,6 +99,93 @@ const Viz = (() => {
     }
   }
 
+  // Chart over real time, for the History page. series: [{points: [[time, value] or null], color, name, line}].
+  // A null point is a gap (nothing was recorded), so the line breaks there. `line: true` draws a thin line
+  // without the filled area (used for peaks). Options: from, to (seconds), max, min, format.
+  function timeline(canvas, series, options = {}) {
+    canvas._tl = { series, options };
+    drawTimeline(canvas);
+    if (!canvas._tlWired) {
+      canvas._tlWired = true;
+      canvas.addEventListener("pointermove", (event) => {
+        const box = canvas.getBoundingClientRect();
+        canvas._tlHover = event.clientX - box.left;
+        drawTimeline(canvas);
+      });
+      canvas.addEventListener("pointerleave", () => { canvas._tlHover = null; drawTimeline(canvas); });
+    }
+  }
+
+  function drawTimeline(canvas) {
+    const c = prepare(canvas);
+    if (!c || !canvas._tl) return;
+    const { g, w, h } = c;
+    const { series, options } = canvas._tl;
+    const { from, to, max, min = 0, format = (v) => String(Math.round(v)) } = options;
+    const all = series.flatMap((s) => s.points.filter(Boolean).map((p) => p[1]));
+    const top = max || Math.max(min || 1, 1.15 * Math.max(0, ...all));
+    g.font = "11px system-ui, sans-serif";
+    const x0 = Math.ceil(g.measureText(format(top)).width) + 10, y0 = 6, y1 = h - 18;
+    const span = Math.max(1, to - from);
+    const x = (t) => x0 + (w - x0 - 4) * (t - from) / span;
+    const y = (v) => y1 - (y1 - y0) * Math.min(v, top) / top;
+    g.strokeStyle = "rgba(140,180,230,0.12)"; g.fillStyle = "#7f93b3"; g.textAlign = "right"; g.lineWidth = 1;
+    [[0, top], [0.5, top / 2], [1, 0]].forEach(([f, value]) => {
+      const gy = Math.round(y0 + (y1 - y0) * f) + 0.5;
+      g.beginPath(); g.moveTo(x0, gy); g.lineTo(w, gy); g.stroke();
+      g.fillText(format(value), x0 - 6, Math.min(Math.max(gy + 4, 12), h - 20));
+    });
+    const long = span > 36 * 3600;
+    const label = (t) => new Date(t * 1000).toLocaleString([], long
+      ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" });
+    g.textAlign = "center";
+    for (let i = 0; i <= 4; i++) {
+      const t = from + span * i / 4, tx = Math.min(Math.max(x(t), x0 + 20), w - 24);
+      g.fillText(i === 4 ? "now" : label(t), tx, h - 4);
+    }
+    for (const s of series) {
+      const parts = [[]];
+      for (const p of s.points) { if (p) parts[parts.length - 1].push(p); else if (parts[parts.length - 1].length) parts.push([]); }
+      for (const part of parts) {
+        if (!part.length) continue;
+        g.beginPath();
+        part.forEach((p, i) => (i ? g.lineTo(x(p[0]), y(p[1])) : g.moveTo(x(p[0]), y(p[1]))));
+        if (part.length === 1) { g.fillStyle = s.color; g.beginPath(); g.arc(x(part[0][0]), y(part[0][1]), 2, 0, 7); g.fill(); continue; }
+        g.strokeStyle = s.line ? s.color + "99" : s.color; g.lineWidth = s.line ? 1 : 2; g.lineJoin = "round";
+        g.setLineDash(s.line ? [4, 3] : []); g.stroke(); g.setLineDash([]);
+        if (s.line) continue;
+        g.lineTo(x(part[part.length - 1][0]), y1); g.lineTo(x(part[0][0]), y1); g.closePath();
+        const fill = g.createLinearGradient(0, y0, 0, y1);
+        fill.addColorStop(0, s.color + "55"); fill.addColorStop(1, s.color + "00");
+        g.fillStyle = fill; g.fill();
+      }
+    }
+    const hover = canvas._tlHover;
+    if (hover === null || hover === undefined || hover < x0) return;
+    const wanted = from + span * (hover - x0) / Math.max(1, w - x0 - 4);
+    const first = series.find((s) => s.points.some(Boolean));
+    if (!first) return;
+    let best = null;
+    for (const p of first.points) if (p && (!best || Math.abs(p[0] - wanted) < Math.abs(best[0] - wanted))) best = p;
+    if (!best || Math.abs(best[0] - wanted) > span / 20) return;
+    const hx = x(best[0]);
+    g.strokeStyle = "rgba(200,225,255,0.4)"; g.beginPath(); g.moveTo(hx, y0); g.lineTo(hx, y1); g.stroke();
+    const rows = [new Date(best[0] * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })];
+    for (const s of series) {
+      const p = s.points.find((q) => q && q[0] === best[0]);
+      if (!p) continue;
+      if (!s.line) { g.fillStyle = s.color; g.beginPath(); g.arc(hx, y(p[1]), 3.5, 0, 7); g.fill(); }
+      rows.push(`${s.name ? s.name + " " : ""}${format(p[1])}`);
+    }
+    g.font = "600 11px system-ui, sans-serif"; g.textAlign = "left";
+    const bw = Math.max(...rows.map((r) => g.measureText(r).width)) + 14, bh = rows.length * 15 + 6;
+    const bx = hx + 10 + bw > w ? hx - 10 - bw : hx + 10;
+    g.fillStyle = "rgba(6,14,28,0.92)"; g.strokeStyle = "rgba(120,180,255,0.4)";
+    g.beginPath(); g.roundRect(bx, y0 + 2, bw, bh, 6); g.fill(); g.stroke();
+    g.fillStyle = "#e6efff";
+    rows.forEach((r, i) => g.fillText(r, bx + 7, y0 + 2 + 15 * (i + 1)));
+  }
+
   function bars(canvas, values, color, start = "24 hours ago") {
     const c = prepare(canvas);
     if (!c) return;
@@ -192,5 +279,5 @@ const Viz = (() => {
   }
   requestAnimationFrame(drawTowers);
 
-  return { lines, bars, setTowers, prepare };
+  return { lines, timeline, bars, setTowers, prepare };
 })();

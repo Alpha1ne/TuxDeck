@@ -1,0 +1,14 @@
+[Unit]
+Description=TuxDeck: re-apply blocked addresses at boot
+After=network-pre.target ufw.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=tuxdeck-admin
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/admin.py restore
+
+[Install]
+WantedBy=multi-user.target

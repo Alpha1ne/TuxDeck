@@ -198,3 +198,115 @@ class Requests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_browser_asks_for_history(self):
+        history = mock.Mock(read=mock.Mock(side_effect=lambda hours: {"hours": hours}))
+        read, write = os.pipe()
+        saved = os.dup(0)
+        os.dup2(read, 0)
+        try:
+            os.write(write, b'{"history": 24}\n{"history": 24, "range": 7}\n["nope"]\n')
+            with mock.patch("builtins.print") as shown:
+                self.assertTrue(bridge.handle_requests(mock.Mock(), {"buffer": b""}, 1, history))
+            self.assertEqual(json.loads(shown.call_args_list[0].args[0]), {"history": {"hours": 24}})
+            self.assertEqual(len(shown.call_args_list), 1)  # a request with a range is a login history request
+            self.assertEqual(history.read.call_count, 1)
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
+            os.close(read)
+            os.close(write)
+
+
+class AttackTechniques(unittest.TestCase):
+    """MITRE ATT&CK labels come only from what the SSH log shows."""
+
+    def failures(self, address, users, count, start=100):
+        return [(start + i, f"Failed password for {users[i % len(users)]} from {address} port {2000 + i} ssh2")
+                for i in range(count)]
+
+    def test_many_failures_on_one_account_is_password_guessing(self):
+        result = bridge.parse_ssh(self.failures("203.0.113.5", ["root"], 8))
+        row = result["sources"][0]
+        self.assertEqual(row["techniques"], ["T1110.001"])
+        self.assertEqual(result["attack"], [{"id": "T1110.001", "sources": 1, "attempts": 8}])
+
+    def test_many_accounts_is_password_spraying(self):
+        users = ["admin", "root", "test", "oracle", "git", "ubuntu"]
+        row = bridge.parse_ssh(self.failures("203.0.113.6", users, 12))["sources"][0]
+        self.assertEqual(row["techniques"], ["T1110.003"])
+        self.assertEqual(row["user_count"], 6)
+        self.assertEqual(len(row["users"]), 5)  # the table shows only five names
+
+    def test_a_login_that_works_afterwards_adds_valid_accounts(self):
+        events = self.failures("203.0.113.7", ["root"], 6) + [
+            (500, "Accepted password for root from 203.0.113.7 port 4000 ssh2")]
+        result = bridge.parse_ssh(events)
+        self.assertEqual(result["sources"][0]["techniques"], ["T1110.001", "T1078"])
+        self.assertEqual([a["id"] for a in result["attack"]], ["T1078", "T1110.001"])
+
+    def test_a_few_failures_are_not_labelled(self):
+        row = bridge.parse_ssh(self.failures("203.0.113.8", ["root"], 3))["sources"][0]
+        self.assertEqual(row["techniques"], [])
+        self.assertEqual(bridge.parse_ssh([])["attack"], [])
+
+    def test_counts_add_up_across_sources(self):
+        events = self.failures("203.0.113.5", ["root"], 5) + self.failures("203.0.113.9", ["root"], 7, start=300)
+        self.assertEqual(bridge.parse_ssh(events)["attack"], [{"id": "T1110.001", "sources": 2, "attempts": 12}])
+
+
+class UpdatesParsing(unittest.TestCase):
+    def test_upgradable_lines(self):
+        rows = bridge.parse_upgradable([
+            "Listing...",
+            "curl/noble-updates 8.5.0-2 amd64 [upgradable from: 8.4.0-1]",
+            "openssl/noble-updates,noble-security 3.0.13 amd64 [upgradable from: 3.0.12]"])
+        self.assertEqual([r["name"] for r in rows], ["openssl", "curl"])
+        self.assertTrue(rows[0]["security"])
+        self.assertEqual(rows[1]["old"], "8.4.0-1")
+        self.assertFalse(rows[1]["security"])
+
+    def test_history_runs_newest_first(self):
+        text = ("Start-Date: 2026-12-01  06:00:00\nCommandline: apt upgrade\nUpgrade: a:amd64 (1, 2), b:amd64 (3, 4)\nEnd-Date: 2026-12-01  06:01:00\n\n"
+                "Start-Date: 2026-12-10  07:30:00\nCommandline: apt install x\nInstall: x:amd64 (1)\nEnd-Date: 2026-12-10  07:31:00\n")
+        runs = bridge.parse_apt_history(text)
+        self.assertEqual(runs[0]["installed"], 1)
+        self.assertEqual(runs[1]["upgraded"], 2)
+        self.assertEqual(runs[1]["time"], "2026-12-01 06:00")
+
+    def test_garbage_is_ignored(self):
+        self.assertEqual(bridge.parse_apt_history("nonsense\n\nmore"), [])
+        self.assertEqual(bridge.parse_upgradable(["x", "a/b c"]), [])
+
+
+class PageParsers(unittest.TestCase):
+    def test_docker_rows(self):
+        out = bridge.parse_docker(
+            ['{"Names":"web","Image":"nginx:1","State":"exited","Status":"Exited (0) 2h ago","Ports":""}',
+             '{"Names":"db","Image":"postgres","State":"running","Status":"Up 3 days","Ports":"5432/tcp"}', "junk"],
+            ['{"Repository":"nginx","Tag":"1","Size":"187MB","CreatedSince":"2 weeks ago"}'])
+        self.assertEqual([c["name"] for c in out["containers"]], ["db", "web"])
+        self.assertEqual(out["images"][0]["name"], "nginx:1")
+
+    def test_timers(self):
+        rows = bridge.parse_timers(["Mon 2026-12-21 22:00:00 UTC 14min Mon 2026-12-21 21:00:01 UTC 45min ago apt-daily.timer apt-daily.service",
+                                    "garbage"])
+        self.assertEqual(rows[0]["timer"], "apt-daily.timer")
+        self.assertEqual(rows[0]["runs"], "apt-daily.service")
+        self.assertEqual(len(rows), 1)
+
+    def test_crontab(self):
+        user = bridge.parse_crontab("# note\nMAILTO=me\n*/5 * * * * /usr/bin/backup --fast\n@reboot /bin/start\n", "x")
+        self.assertEqual([r["when"] for r in user], ["*/5 * * * *", "@reboot"])
+        system = bridge.parse_crontab("17 * * * * root cd / && run-parts /etc/cron.hourly\n", "/etc/crontab", True)
+        self.assertEqual(system[0]["command"].split(":")[0], "root")
+
+    def test_accounts(self):
+        rows = bridge.parse_accounts(
+            "root:x:0:0::/root:/bin/bash\ndaemon:x:1:1::/usr/sbin:/usr/sbin/nologin\ndeck:x:1001:1001::/home/deck:/bin/bash\nweb:x:1002:1002::/srv:/usr/sbin/nologin\n",
+            "sudo:x:27:deck\nwww:x:33:web,deck\n", {"deck": "Mon Dec 21 21:00"})
+        self.assertEqual([r["user"] for r in rows], ["root", "deck", "web"])
+        deck = rows[1]
+        self.assertTrue(deck["admin"] and deck["login"])
+        self.assertFalse(rows[2]["login"])
+        self.assertEqual(deck["groups"], ["sudo", "www"])

@@ -147,6 +147,7 @@ DROPPED = re.compile(r"^(?:Connection closed by|Connection reset by|Disconnected
                      r"(?:authenticating|invalid) user (.*) (\S+) port (\d+) \[preauth\]$")
 ACCEPTED = re.compile(r"^Accepted (\S+) for (.*) from (\S+) port (\d+) ssh2(?:: .*)?$")
 BRUTE_FORCE = 5  # failed attempts from one address in 24 hours
+SPRAY_USERS = 5  # that many different usernames from one address looks like password spraying
 
 
 def parse_ssh(events, bucket=3600):
@@ -191,13 +192,28 @@ def parse_ssh(events, bucket=3600):
     for address, s in sources.items():
         times = sorted(s["times"])
         brute = len(times) >= BRUTE_FORCE
+        then_success = brute and any(
+            x["ip"] == address and x["time"] >= times[BRUTE_FORCE - 1] for x in successes)
+        # MITRE ATT&CK, from the log lines alone: many failures on few accounts is password guessing
+        # (T1110.001), many failures across many accounts is password spraying (T1110.003), and a
+        # login that works after that is T1078 Valid Accounts.
+        techniques = []
+        if brute:
+            techniques.append("T1110.003" if len(s["users"]) >= SPRAY_USERS else "T1110.001")
+        if then_success:
+            techniques.append("T1078")
         rows.append({
             "ip": address, "attempts": len(times), "users": sorted(s["users"])[:5],
-            "last": times[-1], "brute": brute,
-            "then_success": brute and any(
-                x["ip"] == address and x["time"] >= times[BRUTE_FORCE - 1] for x in successes),
+            "user_count": len(s["users"]), "last": times[-1], "brute": brute,
+            "then_success": then_success, "techniques": techniques,
         })
     rows.sort(key=lambda r: (not r["then_success"], -r["attempts"]))
+    attack = {}
+    for r in rows:
+        for t in r["techniques"]:
+            seen = attack.setdefault(t, {"id": t, "sources": 0, "attempts": 0})
+            seen["sources"] += 1
+            seen["attempts"] += r["attempts"]
     counts = {}
     for s in sources.values():
         for t in s["times"]:
@@ -206,6 +222,7 @@ def parse_ssh(events, bucket=3600):
             "failed": sum(r["attempts"] for r in rows), "source_count": len(rows),
             "brute_count": sum(r["brute"] for r in rows),
             "compromise_count": sum(r["then_success"] for r in rows),
+            "attack": sorted(attack.values(), key=lambda a: a["id"]),
             "sources": rows[:100], "success_count": len(successes),
             "successes": successes[-200:][::-1]}
 
@@ -487,12 +504,13 @@ class SecurityWorker(threading.Thread):
             self.wake.set()
 
 
-def load_inventory():
-    """The tools finder lives next to this file. Loaded by path, because isolated mode has no import path."""
+def load_inventory(name="inventory"):
+    """The tools finder (and the history reader) live next to this file. Loaded by path, because
+    isolated mode has no import path."""
     import importlib.util
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inventory.py")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py")
     try:
-        spec = importlib.util.spec_from_file_location("tuxdeck_inventory", path)
+        spec = importlib.util.spec_from_file_location(f"tuxdeck_{name}", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
@@ -517,9 +535,238 @@ class InventoryWorker(threading.Thread):
             time.sleep(30)
 
 
-def handle_requests(worker, state, timeout):
-    """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each).
-    Returns False when the browser has gone away."""
+# ---- Updates page (apt). Everything here is read-only.
+def parse_upgradable(lines):
+    """Packages from `apt list --upgradable`: name/suites version arch [upgradable from: old]."""
+    rows = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3 or "/" not in parts[0] or "upgradable" not in line:
+            continue
+        name, suites = parts[0].split("/", 1)
+        old = line.rsplit("upgradable from:", 1)[-1].strip(" ]") if "upgradable from:" in line else ""
+        rows.append({"name": name, "new": parts[1], "old": old, "security": "-security" in suites})
+    rows.sort(key=lambda r: (not r["security"], r["name"]))
+    return rows
+
+
+def parse_apt_history(text, limit=8):
+    """The newest upgrade or install runs from /var/log/apt/history.log, newest first."""
+    runs = []
+    for block in text.split("\n\n"):
+        fields = {}
+        for line in block.strip().splitlines():
+            key, _, value = line.partition(": ")
+            fields[key] = value
+        if "Start-Date" not in fields or not ({"Upgrade", "Install"} & set(fields)):
+            continue
+        done = fields.get("Upgrade", "")
+        count = done.count("),") + 1 if done else 0
+        installed = fields.get("Install", "")
+        runs.append({"time": fields["Start-Date"].split()[0] + " " + fields["Start-Date"].split()[-1][:5]
+                     if len(fields["Start-Date"].split()) > 1 else fields["Start-Date"],
+                     "command": fields.get("Commandline", "")[:80], "upgraded": count,
+                     "installed": installed.count("),") + 1 if installed else 0})
+    return runs[::-1][:limit]
+
+
+def auto_updates_enabled():
+    """True or False from the APT periodic settings, or None when the file is not there."""
+    try:
+        text = open("/etc/apt/apt.conf.d/20auto-upgrades").read()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if "Unattended-Upgrade" in line:
+            return '"1"' in line
+    return False
+
+
+def updates_snapshot():
+    if not shutil.which("apt"):
+        return {"supported": False}
+    packages = parse_upgradable(run(["apt", "list", "--upgradable"], timeout=30))
+    try:
+        age = (time.time() - os.stat("/var/lib/apt/periodic/update-success-stamp").st_mtime) / 86400
+    except OSError:
+        age = None
+    try:
+        history_text = open("/var/log/apt/history.log").read()[-200000:]
+    except OSError:
+        history_text = ""
+    reboot = os.path.exists("/var/run/reboot-required")
+    try:
+        needed = [l.strip() for l in open("/var/run/reboot-required.pkgs") if l.strip()][:20]
+    except OSError:
+        needed = []
+    return {"supported": True, "checked": int(time.time()), "packages": packages[:300],
+            "count": len(packages), "security": sum(p["security"] for p in packages),
+            "reboot": reboot, "reboot_for": needed, "list_age_days": age,
+            "auto": auto_updates_enabled(), "runs": parse_apt_history(history_text)}
+
+
+class UpdatesWorker(threading.Thread):
+    """Checks for pending updates every 10 minutes in the background."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.version, self.result = 0, None
+
+    def run(self):
+        while True:
+            try:
+                self.result = updates_snapshot()
+            except Exception:
+                self.result = {"supported": False}
+            self.version += 1
+            time.sleep(600)
+
+
+# ---- Docker, schedule (timers and cron) and accounts pages. All read-only.
+def parse_docker(containers, images):
+    """Rows from `docker ps -a --format '{{json .}}'` and `docker images --format '{{json .}}'`."""
+    def rows(lines):
+        out = []
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict):
+                out.append(item)
+        return out
+    boxes = [{"name": str(c.get("Names", ""))[:60], "image": str(c.get("Image", ""))[:80], "state": str(c.get("State", "")),
+              "status": str(c.get("Status", ""))[:60], "ports": str(c.get("Ports", ""))[:120]} for c in rows(containers)]
+    boxes.sort(key=lambda c: (c["state"] != "running", c["name"]))
+    pictures = [{"name": f'{i.get("Repository", "")}:{i.get("Tag", "")}'[:80], "size": str(i.get("Size", "")),
+                 "created": str(i.get("CreatedSince", ""))[:30]} for i in rows(images)]
+    return {"containers": boxes, "images": pictures}
+
+
+def docker_snapshot():
+    if not shutil.which("docker"):
+        return {"state": "missing"}
+    try:
+        probe = subprocess.run(["docker", "ps", "-a", "--format", "{{json .}}"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"state": "down"}
+    if probe.returncode != 0:
+        text = (probe.stderr or "").lower()
+        return {"state": "denied" if "permission denied" in text else "down"}
+    result = parse_docker(probe.stdout.splitlines(), run(["docker", "images", "--format", "{{json .}}"], timeout=20))
+    result["state"] = "ok"
+    return result
+
+
+def parse_timers(lines):
+    """`systemctl list-timers --all --no-legend --plain`: NEXT(3 words+) LEFT LAST PASSED UNIT ACTIVATES. Matched from the right."""
+    rows = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 2 or not parts[-2].endswith(".timer"):
+            continue
+        rows.append({"timer": parts[-2], "runs": parts[-1], "text": " ".join(parts[:-2])[:120]})
+    return rows
+
+
+def parse_crontab(text, source, system=False):
+    rows = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" in line.split()[0]:
+            continue
+        parts = line.split(None, 5)
+        if parts[0].startswith("@"):
+            parts = line.split(None, 1)
+            when, command = parts[0], parts[1] if len(parts) > 1 else ""
+        elif len(parts) == 6:
+            when, command = " ".join(parts[:5]), parts[5]
+        else:
+            continue
+        if system:
+            who, _, command = command.partition(" ")
+            command = f"{who}: {command.strip()}"
+        rows.append({"source": source, "when": when[:40], "command": command[:160]})
+    return rows
+
+
+def schedule_snapshot():
+    timers = parse_timers(run(["systemctl", "list-timers", "--all", "--no-legend", "--plain", "--no-pager"]))
+    cron = []
+    try:
+        mine = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=5)
+        if mine.returncode == 0:
+            cron += parse_crontab(mine.stdout, "your crontab")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for path in ["/etc/crontab"] + sorted(glob.glob("/etc/cron.d/*"))[:40]:
+        try:
+            cron += parse_crontab(open(path).read(200000), path, True)
+        except OSError:
+            continue
+    return {"timers": timers[:100], "cron": cron[:200]}
+
+
+def parse_accounts(passwd_text, group_text, logins):
+    """Real accounts (uid 1000 and up, plus root) with their groups and last login, and whether each can use sudo."""
+    members = {}
+    for line in group_text.splitlines():
+        parts = line.split(":")
+        if len(parts) >= 4:
+            for name in parts[3].split(","):
+                if name:
+                    members.setdefault(name, []).append(parts[0])
+    rows = []
+    for line in passwd_text.splitlines():
+        parts = line.split(":")
+        if len(parts) < 7 or not parts[2].isdigit():
+            continue
+        uid = int(parts[2])
+        if uid != 0 and not 1000 <= uid < 60000:
+            continue
+        groups = sorted(set(members.get(parts[0], [])))
+        rows.append({"user": parts[0], "uid": uid, "home": parts[5], "shell": parts[6],
+                     "login": not parts[6].endswith(("nologin", "false")),
+                     "admin": uid == 0 or any(g in ("sudo", "wheel", "admin") for g in groups),
+                     "groups": groups[:12], "last": logins.get(parts[0], "")})
+    rows.sort(key=lambda r: (r["uid"] != 0, not r["admin"], r["user"]))
+    return rows
+
+
+def accounts_snapshot():
+    logins = {}
+    for line in run(["lastlog"]):
+        parts = line.split(None, 1)
+        if len(parts) == 2 and "Never logged in" not in line and not line.startswith("Username"):
+            logins[parts[0]] = " ".join(parts[1].split()[-5:])[:40]
+    try:
+        passwd, group = open("/etc/passwd").read(), open("/etc/group").read()
+    except OSError:
+        return {"users": []}
+    return {"users": parse_accounts(passwd, group, logins)}
+
+
+class SlowWorker(threading.Thread):
+    """Runs a collector every `every` seconds in the background and keeps the newest answer."""
+
+    def __init__(self, collect, every, failed):
+        super().__init__(daemon=True)
+        self.collect, self.every, self.failed, self.version, self.result = collect, every, failed, 0, None
+
+    def run(self):
+        while True:
+            try:
+                self.result = self.collect()
+            except Exception:
+                self.result = self.failed
+            self.version += 1
+            time.sleep(self.every)
+
+
+def handle_requests(worker, state, timeout, history=None):
+    """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each):
+    {"range": 7} for login history, {"history": 24} for the History page. Returns False when the
+    browser has gone away."""
     ready, _, _ = select.select([0], [], [], timeout)
     if not ready:
         return True
@@ -530,8 +777,12 @@ def handle_requests(worker, state, timeout):
     *lines, state["buffer"] = state["buffer"].split(b"\n")
     for line in lines:
         try:
-            worker.ask_for(int(json.loads(line)["range"]))
-        except (ValueError, KeyError, TypeError):
+            request = json.loads(line)
+            if "range" in request:
+                worker.ask_for(int(request["range"]))
+            elif "history" in request and history:
+                print(json.dumps({"history": history.read(request["history"])}), flush=True)
+        except (ValueError, KeyError, TypeError, AttributeError):
             pass
     return True
 
@@ -574,16 +825,24 @@ def main():
     count, shown = 0, 0
     worker, state = SecurityWorker(), {"buffer": b""}
     inventory = load_inventory()
+    history = load_inventory("history")
     finder = InventoryWorker(inventory) if inventory and not once else None
     seen_tools = 0
+    updater, seen_updates = (UpdatesWorker() if not once else None), 0
+    extras = [] if once else [("docker", SlowWorker(docker_snapshot, 15, {"state": "down"}), [0]),
+                              ("schedule", SlowWorker(schedule_snapshot, 120, {"timers": [], "cron": []}), [0]),
+                              ("accounts", SlowWorker(accounts_snapshot, 120, {"users": []}), [0])]
     if not once:
+        for _, thread, _ in extras:
+            thread.start()
+        updater.start()
         worker.start()
         if finder:
             finder.start()
     while True:
         if once:
             time.sleep(1)
-        elif not handle_requests(worker, state, 2):
+        elif not handle_requests(worker, state, 2, history):
             return
         data, previous = snapshot(previous)
         if count % 2 == 0:  # busiest processes every 4 seconds
@@ -604,6 +863,13 @@ def main():
         elif finder and finder.version != seen_tools:  # a new scan is ready
             seen_tools = finder.version
             data["tools"] = finder.result
+        if updater and updater.version != seen_updates:
+            seen_updates = updater.version
+            data["updates"] = updater.result
+        for key, thread, seen in extras:
+            if thread.version != seen[0]:
+                seen[0] = thread.version
+                data[key] = thread.result
         count += 1
         print(json.dumps(data), flush=True)
         if once:

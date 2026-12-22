@@ -301,5 +301,108 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(server.idle_seconds(), expected, value)
 
 
+
+class FakeAdmin:
+    """Stands in for the root firewall helper: records each request and answers with `reply`."""
+
+    def __init__(self, path):
+        self.requests, self.reply = [], b'{"ok": true, "can": true, "backend": "nft", "bans": []}\n'
+        self.loop = asyncio.new_event_loop()
+        ready = threading.Event()
+
+        def run():
+            asyncio.set_event_loop(self.loop)
+            self.server = self.loop.run_until_complete(asyncio.start_unix_server(self.handle, path))
+            ready.set()
+            self.loop.run_forever()
+
+        threading.Thread(target=run, daemon=True).start()
+        ready.wait()
+
+    async def handle(self, reader, writer):
+        self.requests.append(json.loads(await reader.readline()))
+        writer.write(self.reply)
+        await writer.drain()
+        writer.close()
+
+    def close(self):
+        self.loop.call_soon_threadsafe(self.loop.stop)
+
+
+@unittest.skipUnless(server, "fastapi and httpx are needed for the server tests")
+class AdminRelayTests(unittest.TestCase):
+    """Block and unblock requests go to the firewall helper, never to the bridge, and the browser
+    cannot choose who it is or which address counts as its own."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.helper = FakeHelper(os.path.join(self.directory.name, "helper.sock"))
+        self.addCleanup(self.helper.close)
+        self.admin = FakeAdmin(os.path.join(self.directory.name, "admin.sock"))
+        self.addCleanup(self.admin.close)
+        for table in (server.failures, server.name_failures, server.open_sockets, server.sessions):
+            table.clear()
+        server._slots = None
+        for name, file in (("HELPER", "helper.sock"), ("ADMIN_HELPER", "admin.sock")):
+            patch = mock.patch.object(server, name, os.path.join(self.directory.name, file))
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.client = TestClient(server.app)
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        ws, self.session = login(self.client)
+        self.addCleanup(leave, ws)
+        self.session.receive_json()
+        self.session.receive_json()
+
+    def test_a_request_reaches_the_helper_with_the_real_user_and_address(self):
+        self.session.send_text('{"admin": "ban", "ip": "8.8.8.8", "user": "root", "client": "9.9.9.9"}')
+        reply = self.session.receive_json()
+        self.assertEqual(self.admin.requests, [{"action": "ban", "ip": "8.8.8.8", "user": "deck", "client": "testclient"}])
+        self.assertEqual(reply["admin"]["action"], "ban")
+        self.assertEqual(reply["admin"]["ip"], "8.8.8.8")
+        self.assertTrue(reply["admin"]["ok"])
+        self.assertEqual(self.helper.from_browser, [])  # the bridge never sees it
+
+    def test_status_needs_no_address(self):
+        self.session.send_text('{"admin": "status"}')
+        reply = self.session.receive_json()["admin"]
+        self.assertEqual((reply["action"], reply["can"], reply["backend"]), ("status", True, "nft"))
+        self.assertEqual(self.admin.requests[0]["ip"], None)
+
+    def test_odd_requests_are_dropped_quietly(self):
+        for message in ('{"admin": "reboot"}', '{"admin": "ban", "ip": 5}', '{"admin": "ban", "ip": "%s"}' % ("1" * 60),
+                        '{"admin": ["ban"]}', '{"admin" nonsense'):
+            self.session.send_text(message)
+        self.session.send_text('{"admin": "status"}')  # the first answer is for this one
+        self.assertEqual(self.session.receive_json()["admin"]["action"], "status")
+        self.assertEqual(len(self.admin.requests), 1)
+        self.assertEqual(self.helper.from_browser, [])
+
+    def test_only_known_fields_of_the_answer_reach_the_page(self):
+        self.admin.reply = b'{"ok": true, "can": true, "bans": [], "secret": "x", "backend": "ufw"}\n'
+        self.session.send_text('{"admin": "status"}')
+        reply = self.session.receive_json()["admin"]
+        self.assertNotIn("secret", reply)
+        self.assertEqual(reply["backend"], "ufw")
+
+    def test_a_helper_that_talks_nonsense_is_an_error_not_a_crash(self):
+        for garbage in (b"not json\n", b"[1, 2]\n", b""):
+            self.admin.reply = garbage
+            self.session.send_text('{"admin": "ban", "ip": "8.8.8.8"}')
+            reply = self.session.receive_json()["admin"]
+            self.assertFalse(reply["ok"])
+
+    def test_without_the_helper_status_is_quiet_and_ban_fails(self):
+        with mock.patch.object(server, "ADMIN_HELPER", os.path.join(self.directory.name, "missing.sock")):
+            self.session.send_text('{"admin": "status"}')
+            status = self.session.receive_json()["admin"]
+            self.session.send_text('{"admin": "ban", "ip": "8.8.8.8"}')
+            ban = self.session.receive_json()["admin"]
+        self.assertEqual((status["ok"], status["can"]), (True, False))
+        self.assertEqual((ban["ok"], ban["can"]), (False, False))
+        self.assertIn("not running", ban["error"])
+
 if __name__ == "__main__":
     unittest.main()

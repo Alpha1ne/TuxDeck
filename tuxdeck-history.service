@@ -1,0 +1,36 @@
+[Unit]
+Description=TuxDeck history (31 days of CPU, memory, disk and network readings)
+After=local-fs.target
+
+[Service]
+User=tuxdeck-history
+# People who may log in to TuxDeck (group tuxdeck-users) can read the file; nobody else can.
+Group=tuxdeck-users
+StateDirectory=tuxdeck-history
+StateDirectoryMode=0750
+UMask=0027
+ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/history.py run
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

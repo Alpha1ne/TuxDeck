@@ -1,0 +1,25 @@
+[Unit]
+Description=TuxDeck firewall helper (blocks and unblocks single addresses)
+CollectMode=inactive-or-failed
+
+[Service]
+# Runs as root, because changing firewall rules needs it. It only accepts a few fixed requests from the
+# web service and refuses private, local and your own addresses (see app/admin.py).
+ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/admin.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+StateDirectory=tuxdeck-admin
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/ufw /lib/ufw /var/lib/ufw
+ProtectControlGroups=true
+ProtectKernelLogs=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+TimeoutStopSec=20

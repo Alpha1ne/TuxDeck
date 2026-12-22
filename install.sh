@@ -20,6 +20,7 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { echo "Python 3
 
 id tuxdeck >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin tuxdeck
 id tuxdeck-alerts >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin tuxdeck-alerts
+id tuxdeck-history >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin tuxdeck-history
 # Only members of this group may log in to the dashboard (checked by PAM).
 getent group tuxdeck-users >/dev/null || groupadd --system tuxdeck-users
 umask 022
@@ -47,11 +48,16 @@ chmod 644 "$CERTS/cert.pem"
 
 install -m 644 "$SRC/pam/$PAM_FILE" /etc/pam.d/tuxdeck
 cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.service" \
-   "$SRC/tuxdeck-alerts.service" "$SRC/tuxdeck-alerts.timer" /etc/systemd/system/
+   "$SRC/tuxdeck-alerts.service" "$SRC/tuxdeck-alerts.timer" "$SRC/tuxdeck-history.service" \
+   "$SRC/tuxdeck-admin.socket" "$SRC/tuxdeck-admin@.service" "$SRC/tuxdeck-admin-restore.service" /etc/systemd/system/
 install -m 755 "$SRC/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
 systemctl daemon-reload
 systemctl enable tuxdeck-session.socket
 systemctl restart tuxdeck-session.socket
+systemctl enable tuxdeck-admin.socket tuxdeck-admin-restore.service
+systemctl restart tuxdeck-admin.socket
+systemctl enable tuxdeck-history
+systemctl restart tuxdeck-history
 systemctl enable tuxdeck
 systemctl restart tuxdeck
 sleep 3

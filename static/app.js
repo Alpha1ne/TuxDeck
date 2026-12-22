@@ -14,7 +14,7 @@ const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
 const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
 const TITLES = { overview: "Overview", services: "Services", security: "Security", tools: "Tools and services",
-  ports: "Ports", logs: "Warnings and errors", terminal: "Terminal" };
+  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
 const history = { cpu: [], ram: [], disk: [], in: [], out: [], load: [] };
 const percent = (v) => `${Math.round(v)}%`;
 const rate = (v) => `${bytes(v)}/s`;
@@ -99,7 +99,7 @@ function showServices() {
     const name = element("b", unit, "svc");
     const mark = logo(typeof UNIT_TOOL === "undefined" ? "" : UNIT_TOOL[unit.split("@")[0]], true);
     name.prepend(element("i", "", `led ${kindOf(s)}`), mark);
-    return [name, s.description || "", badge(label[kindOf(s)], kindOf(s))];
+    return [name, s.description || "", badge(label[kindOf(s)], kindOf(s)), serviceButtons(s)];
   }), "No matching services");
 }
 
@@ -347,7 +347,7 @@ function showSecurity() {
     $("o-failed").className = ssh && ssh.brute_count ? "bad" : "";
   }
   const loading = days !== secDays;
-  for (const id of ["export-sources", "export-logins", "export-json"]) $(id).disabled = loading || !ssh;
+  for (const id of ["export-sources", "export-logins", "export-json", "export-html"]) $(id).disabled = loading || !ssh;
   if (loading) {
     for (const id of ["s-failed", "s-sources", "s-success"]) set(id, "...");
     set("sec-period", "");
@@ -364,14 +364,197 @@ function showSecurity() {
     : ssh.truncated ? "This period has a very large log. Only the newest entries were read, so the counts may be lower than the real totals." : "");
   fillTable("s-attackers", (ssh ? ssh.sources : []).map((s) => [element("b", s.ip),
     (s.cc && GEO.countries[s.cc] && GEO.countries[s.cc][2]) || "-", s.attempts, s.users.join(", "),
-    when(s.last), s.then_success ? badge("Login succeeded after failures (T1078)", "failed")
-      : s.brute ? badge("Brute force (T1110)", "failed") : badge("Low", "inactive")]),
+    when(s.last), techniqueChips(s.techniques), blockCell(s.ip)]),
     ssh ? `No failed attempts in the last ${PERIOD[days]}` : "Not available");
+  showAttack(ssh);
+  showBlocked();
   fillTable("s-logins", (ssh ? ssh.successes : []).map((s) => [when(s.time), s.user, s.ip, s.method]),
     ssh ? `No logins in the last ${PERIOD[days]}` : "Not available");
   fillTable("s-who", security.sessions.map((s) => [s.user, s.from, s.tty]), "No open sessions");
   showCountries(ssh);
   hourly();
+}
+
+// ---- ATT&CK labels and the one-click block, which goes through the admin helper on the server.
+let admin = { can: false, backend: "", bans: [], error: "" };
+function sendAdmin(message) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+function techniqueChips(ids) {
+  if (!ids || !ids.length) return badge("Low", "inactive");
+  const box = element("span", undefined, "pills");
+  for (const id of ids) {
+    const info = ATTACK[id];
+    const chip = element("a", id, "badge failed");
+    chip.href = info ? info.url : "https://attack.mitre.org/";
+    chip.target = "_blank"; chip.rel = "noopener noreferrer";
+    chip.title = info ? `${info.name} (${info.tactic})` : id;
+    box.append(chip);
+  }
+  return box;
+}
+function isBlocked(ip) { return admin.bans.some((b) => b.ip === ip); }
+function blockCell(ip) {
+  if (isBlocked(ip)) return badge("Blocked", "ok");
+  if (!admin.can) return "";
+  const button = element("button", "Block", "small danger");
+  button.type = "button";
+  button.addEventListener("click", () => openBan(ip));
+  return button;
+}
+function showAttack(ssh) {
+  const seen = ssh ? (ssh.attack || []) : [];
+  const cards = seen.map((a) => {
+    const info = ATTACK[a.id] || { name: a.id, tactic: "", url: "https://attack.mitre.org/", what: "", fix: [], mitigations: [] };
+    const card = element("div", undefined, "attack-card");
+    const head = element("h3");
+    const link = element("a", `${a.id} ${info.name}`);
+    link.href = info.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+    head.append(link, element("span", ` ${info.tactic}`, "muted"));
+    card.append(head,
+      element("p", `${a.sources} ${a.sources === 1 ? "address" : "addresses"}, ${a.attempts} failed ${a.attempts === 1 ? "attempt" : "attempts"}. ${info.what}`),
+      element("b", "What to do", "muted"));
+    const list = element("ul");
+    for (const line of info.fix) list.append(element("li", line));
+    card.append(list);
+    if (info.mitigations.length) card.append(element("p", `ATT&CK mitigations: ${info.mitigations.join(", ")}`, "muted fine"));
+    return card;
+  });
+  $("attack-list").replaceChildren(...(cards.length ? cards
+    : [element("p", ssh ? "No techniques matched in this period." : "Not available", "muted")]));
+}
+function showBlocked() {
+  const note = $("blocked-note"), wrap = $("blocked-wrap");
+  $("blocked-via").textContent = admin.can && admin.backend ? `via ${admin.backend}` : "";
+  if (!admin.can) {
+    note.textContent = admin.error || "Blocking is off for this account. It needs a member of the sudo or admin group.";
+    wrap.hidden = true;
+    return;
+  }
+  note.textContent = admin.bans.length ? "" : "No addresses are blocked.";
+  wrap.hidden = !admin.bans.length;
+  fillTable("blocked", admin.bans.map((b) => {
+    const button = element("button", "Unblock", "small");
+    button.type = "button";
+    button.addEventListener("click", () => { button.disabled = true; sendAdmin({ admin: "unban", ip: b.ip }); });
+    return [element("b", b.ip), b.by || "-", b.since ? when(b.since) : "-", button];
+  }), "");
+}
+// ---- Start, stop and restart a service (through the admin helper; some services are protected there).
+const PROTECTED_UI = /^(tuxdeck|ssh|sshd|dbus|systemd-|user@|getty|serial-getty|networking|network|NetworkManager|polkit|rsyslog|cloud-init)/;
+function serviceButtons(s) {
+  const box = element("span", undefined, "row-actions");
+  const unit = s.name.replace(/\.service$/, "");
+  if (!admin.can || !s.name.endsWith(".service") || PROTECTED_UI.test(unit)) return box;
+  const running = kindOf(s) === "running";
+  for (const action of running ? ["restart", "stop"] : ["start"]) {
+    const button = element("button", action[0].toUpperCase() + action.slice(1), `small${action === "stop" ? " danger" : ""}`);
+    button.type = "button";
+    button.addEventListener("click", () => openService(action, s.name));
+    box.append(button);
+  }
+  return box;
+}
+let serviceAsked = null;
+function openService(action, unit) {
+  serviceAsked = { action, unit };
+  set("svc-action", action[0].toUpperCase() + action.slice(1));
+  set("svc-unit", unit.replace(/\.service$/, ""));
+  set("svc-text", action === "stop" ? "It will stop until someone starts it again, and anything that depends on it stops working."
+    : action === "restart" ? "It will be down for a moment while it restarts." : "It will be started now.");
+  set("svc-error", "");
+  $("svc-confirm").disabled = false;
+  $("svc-dialog").showModal();
+}
+$("svc-cancel").addEventListener("click", () => $("svc-dialog").close());
+$("svc-confirm").addEventListener("click", () => {
+  if (!serviceAsked) return;
+  $("svc-confirm").disabled = true;
+  sendAdmin({ admin: serviceAsked.action, unit: serviceAsked.unit });
+});
+function serviceReply(reply) {
+  $("svc-confirm").disabled = false;
+  if (reply.ok) { $("svc-dialog").close(); return; }
+  set("svc-error", reply.error || "That did not work.");
+}
+
+// ---- Docker, Schedule and Users pages: read-only lists sent by the bridge.
+function showDocker(d) {
+  const ok = d && d.state === "ok";
+  const boxes = ok ? d.containers : [];
+  const running = boxes.filter((c) => c.state === "running").length;
+  set("d-running", ok ? running : "-");
+  set("d-stopped", ok ? boxes.length - running : "-");
+  set("d-images", ok ? d.images.length : "-");
+  set("d-note", { missing: "Docker is not installed on this server.", denied: "Docker is installed, but this account may not use it. Add it to the docker group: sudo usermod -aG docker <user>, then log in again.",
+    down: "Docker did not answer. Is the service running (systemctl status docker)?", ok: "" }[d ? d.state : "down"] || "");
+  fillTable("d-containers", boxes.map((c) => [element("b", c.name), c.image,
+    badge(c.state, c.state === "running" ? "running" : c.state === "exited" ? "exited" : "inactive"), c.status, c.ports || "-"]),
+    ok ? "No containers" : "Not available");
+  fillTable("d-imagelist", ok ? d.images.map((i) => [element("b", i.name), i.size, i.created]) : [], ok ? "No images" : "Not available");
+}
+function showSchedule(c) {
+  set("c-timers", c.timers.length);
+  set("c-cron", c.cron.length);
+  fillTable("c-timerlist", c.timers.map((t) => [element("b", t.timer), t.runs, t.text]), "No timers");
+  fillTable("c-cronlist", c.cron.map((j) => [element("code", j.when), j.command, j.source]), "No cron jobs found");
+}
+function showUsers(a) {
+  const list = a.users;
+  set("a-total", list.length);
+  set("a-admin", list.filter((u) => u.admin).length);
+  set("a-login", list.filter((u) => u.login).length);
+  fillTable("a-list", list.map((u) => [element("b", u.user), u.admin ? badge("Admin", "failed") : badge("No", "inactive"),
+    u.login ? u.shell : badge("No login", "inactive"), u.groups.join(", ") || "-", u.last || "never"]), "No accounts found");
+}
+
+function showAdmin(reply) {
+  if (["start", "stop", "restart"].includes(reply.action)) { serviceReply(reply); return; }
+  admin = {
+    can: !!reply.can, backend: reply.backend || "", bans: Array.isArray(reply.bans) ? reply.bans : [],
+    error: reply.can ? "" : (reply.error || ""),
+  };
+  const dialog = $("ban-dialog");
+  if (dialog.open) {
+    if (reply.error && reply.can) $("ban-error").textContent = reply.error;
+    else dialog.close();
+  }
+  $("ban-confirm").disabled = false;
+  if (security) showSecurity();
+  showServices();
+}
+function openBan(ip) {
+  $("ban-ip").textContent = ip;
+  $("ban-where").textContent = admin.backend === "ufw" ? "ufw" : "a TuxDeck nftables table";
+  $("ban-error").textContent = "";
+  $("ban-confirm").disabled = false;
+  $("ban-dialog").showModal();
+}
+$("ban-cancel").addEventListener("click", () => $("ban-dialog").close());
+$("ban-confirm").addEventListener("click", () => {
+  $("ban-confirm").disabled = true;
+  sendAdmin({ admin: "ban", ip: $("ban-ip").textContent });
+});
+
+// ---- Updates page (apt): a read-only list; the bridge refreshes it every 10 minutes.
+let updates = null;
+function showUpdates() {
+  const u = updates;
+  const waiting = u && u.supported;
+  set("u-count", waiting ? u.count : "-");
+  set("u-security", waiting ? u.security : "-");
+  set("u-reboot", waiting ? (u.reboot ? "Yes" : "No") : "-");
+  set("u-checked", waiting && u.list_age_days !== null ? (u.list_age_days < 1 ? "Today" : `${Math.round(u.list_age_days)} days ago`) : "-");
+  set("u-auto", waiting ? (u.auto === null ? "Not set up" : u.auto ? "On" : "Off") : "-");
+  $("u-security").className = waiting && u.security ? "bad" : "";
+  $("u-reboot").className = waiting && u.reboot ? "bad" : "";
+  set("badge-updates", waiting ? (u.security || u.reboot ? "!" : u.count || "") : "");
+  set("u-note", !u ? "Checking for updates..." : !u.supported ? "Updates are only shown for apt-based systems (Debian, Ubuntu)."
+    : u.reboot ? `A restart is needed to finish earlier updates${u.reboot_for.length ? ` (${u.reboot_for.join(", ")})` : ""}.`
+    : u.list_age_days !== null && u.list_age_days > 7 ? "The package list has not been refreshed for over a week, so new updates may not show yet." : "");
+  fillTable("u-packages", waiting ? u.packages.map((p) => [element("b", p.name), p.old || "-", p.new,
+    p.security ? badge("Security", "failed") : badge("Normal", "inactive")]) : [], waiting ? "Everything is up to date" : "Not available");
+  fillTable("u-runs", waiting ? u.runs.map((r) => [r.time, r.command, r.upgraded, r.installed]) : [], "No history found");
 }
 
 function setRange(days) {
@@ -380,6 +563,60 @@ function setRange(days) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ range: days }));
   if (security) showSecurity();
 }
+
+// ---- History page: the readings kept by the history service, asked for over the same connection.
+let trend = null, trendHours = 24;
+const HISTORY_NOTES = {
+  missing: "No history yet. The history service saves its first reading about a minute after it starts (systemctl status tuxdeck-history).",
+  unreadable: "The history could not be read just now. It tries again every 30 seconds.",
+};
+
+function askHistory() {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ history: trendHours }));
+}
+
+function showHistory(reply) {
+  trend = reply;
+  if (reply.hours && reply.hours !== trendHours) return; // an answer to an older choice
+  if (reply.error) {
+    set("hist-note", HISTORY_NOTES[reply.error] || "No history available.");
+    for (const id of ["h-cpu", "h-cpu-peak", "h-ram", "h-in", "h-out"]) set(id, "-");
+  } else {
+    const have = reply.points.filter(Boolean);
+    const covered = reply.first ? Math.min(reply.hours, Math.round((reply.now - reply.first) / 360) / 10) : 0;
+    set("hist-note", !have.length ? "Nothing recorded in this range yet."
+      : covered < reply.hours ? `Only ${covered} of ${reply.hours} hours recorded so far.`
+      : `One point every ${reply.bucket >= 3600 ? `${Math.round(reply.bucket / 360) / 10} h` : reply.bucket >= 60 ? `${Math.round(reply.bucket / 60)} min` : `${reply.bucket} s`}.`);
+    const s = reply.summary;
+    set("h-cpu", s.cpu ? percent(s.cpu.avg) : "-");
+    set("h-cpu-peak", s.cpu ? percent(s.cpu.max) : "-");
+    set("h-ram", s.ram ? percent(s.ram.avg) : "-");
+    set("h-in", s.net_in ? rate(s.net_in.max) : "-");
+    set("h-out", s.net_out ? rate(s.net_out.max) : "-");
+  }
+  drawTrend();
+}
+
+function drawTrend() {
+  if (!trend || $("view-history").hidden) return;
+  const points = trend.error ? [] : trend.points;
+  const col = (i) => points.map((p) => (p ? [p[0], p[i]] : null));
+  const range = { from: (trend.now || Math.floor(Date.now() / 1000)) - trendHours * 3600, to: trend.now || Math.floor(Date.now() / 1000) };
+  Viz.timeline($("h-cpu-chart"), [{ points: col(7), color: BLUE, line: true, name: "Peak" }, { points: col(1), color: BLUE, name: "Average" }], { ...range, max: 100, format: percent });
+  Viz.timeline($("h-ram-chart"), [{ points: col(2), color: VIOLET, name: "Memory" }], { ...range, max: 100, format: percent });
+  Viz.timeline($("h-net-chart"), [{ points: col(5), color: GREEN, name: "In" }, { points: col(6), color: AMBER, name: "Out" }], { ...range, min: QUIET, format: rate });
+  Viz.timeline($("h-disk-chart"), [{ points: col(3), color: BLUE, name: "Disk used" }], { ...range, max: 100, format: percent });
+}
+
+document.querySelectorAll("#hist-range button").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#hist-range button").forEach((c) => c.classList.toggle("on", c === chip));
+    trendHours = Number(chip.dataset.hours);
+    askHistory();
+  });
+});
+setInterval(() => { if (!$("view-history").hidden && !document.hidden) askHistory(); }, 30000);
+window.addEventListener("resize", drawTrend);
 
 // ---- Export. Usernames come from attackers, so spreadsheet formulas are defused.
 function csvCell(value) {
@@ -406,8 +643,8 @@ function exportSources() {
   const ssh = security && security.ssh;
   if (!ssh) return;
   download("ssh-sources", "csv", "text/csv", csv(
-    ["address", "country", "failed_attempts", "usernames_tried", "last_seen_utc", "brute_force_t1110", "login_after_failures_t1078"],
-    ssh.sources.map((s) => [s.ip, s.cc || "", s.attempts, s.users.join(" "), iso(s.last), s.brute ? "yes" : "no", s.then_success ? "yes" : "no"])));
+    ["address", "country", "failed_attempts", "usernames_tried", "last_seen_utc", "brute_force_t1110", "login_after_failures_t1078", "attack_techniques"],
+    ssh.sources.map((s) => [s.ip, s.cc || "", s.attempts, s.users.join(" "), iso(s.last), s.brute ? "yes" : "no", s.then_success ? "yes" : "no", (s.techniques || []).join(" ")])));
 }
 
 function exportLogins() {
@@ -543,6 +780,10 @@ function update(next) {
   if (data.services) { services = data.services; showServices(); }
   if (data.ports !== undefined) { ports = data.ports; showPorts(); }
   if (data.tools) { tools = data.tools; showTools(); }
+  if (data.docker) showDocker(data.docker);
+  if (data.schedule) showSchedule(data.schedule);
+  if (data.accounts) showUsers(data.accounts);
+  if (data.updates) { updates = data.updates; showUpdates(); if (security) showSecurity(); }
   if (data.security) { security = data.security; showSecurity(); }
   if (data.logs) { logs = data.logs.filter((line) => !line.startsWith("--")); showLogs(); }
   drawCharts();
@@ -557,6 +798,8 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
     });
     document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${button.dataset.view}`; });
     set("page-title", TITLES[button.dataset.view] || "TuxDeck");
+    if (button.dataset.view === "history") askHistory();
+    if (button.dataset.view === "security" || button.dataset.view === "services") sendAdmin({ admin: "status" });
     $("views").scrollTop = 0;
     if (button.dataset.view !== "security" && secDays !== 1) setRange(1);
     drawCharts();
@@ -568,6 +811,7 @@ document.querySelectorAll("#sec-range button").forEach((chip) => {
 $("export-sources").addEventListener("click", exportSources);
 $("export-logins").addEventListener("click", exportLogins);
 $("export-json").addEventListener("click", exportReport);
+$("export-html").addEventListener("click", () => exportHtmlReport());
 $("tool-filter").addEventListener("input", showTools);
 document.querySelectorAll("#tool-states button").forEach((chip) => {
   chip.addEventListener("click", () => {
@@ -603,8 +847,15 @@ $("login").addEventListener("submit", (event) => {
   ws.onmessage = (message) => {
     const reading = JSON.parse(message.data);
     if (reading.error) { failed = true; set("message", reading.error); ready(); return; }
-    if (reading.idle_limit !== undefined) { idleLimit = reading.idle_limit; lastInput = Date.now(); return; }
+    if (reading.idle_limit !== undefined) {
+      idleLimit = reading.idle_limit; lastInput = Date.now();
+      admin = { can: false, backend: "", bans: [], error: "" };
+      sendAdmin({ admin: "status" });
+      return;
+    }
+    if (reading.admin) { showAdmin(reading.admin); return; }
     if (reading.idle) { idled = true; return; }
+    if (reading.history) { showHistory(reading.history); return; }
     update(reading);
   };
   ws.onclose = () => {

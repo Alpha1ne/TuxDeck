@@ -36,6 +36,11 @@
     <button data-view="services" title="Services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg><span class="lbl">Services</span><em id="badge-services"></em></button>
     <button data-view="security" title="Security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg><span class="lbl">Security</span><em id="badge-security"></em></button>
     <button data-view="tools" title="Tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg><span class="lbl">Tools</span><em id="badge-tools"></em></button>
+    <button data-view="updates" title="Updates"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span class="lbl">Updates</span><em id="badge-updates"></em></button>
+    <button data-view="docker" title="Docker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3v3H3zM7 12h3v3H7zM11 12h3v3h-3zM7 8h3v3H7zM11 8h3v3h-3zM2 16c1 4 5 5 9 5 6 0 9-3 10-8-1-1-3-1-4 0"/></svg><span class="lbl">Docker</span></button>
+    <button data-view="schedule" title="Schedule"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0zM4 4l3 2"/></svg><span class="lbl">Schedule</span></button>
+    <button data-view="users" title="Users"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3 3-5 6-5s6 2 6 5M17 8h4M17 12h4"/></svg><span class="lbl">Users</span></button>
+    <button data-view="history" title="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span class="lbl">History</span></button>
     <button data-view="ports" title="Ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg><span class="lbl">Ports</span></button>
     <button data-view="logs" title="Logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 11h8M8 15h8"/></svg><span class="lbl">Logs</span></button>
     <button data-view="terminal" title="Terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 10l3 2-3 2M12 15h5"/></svg><span class="lbl">Terminal</span></button>
@@ -174,7 +179,7 @@
           </div>
         </div>
         <div class="scroll"><table>
-          <thead><tr><th>Name</th><th>Description</th><th>Status</th></tr></thead>
+          <thead><tr><th>Name</th><th>Description</th><th>Status</th><th></th></tr></thead>
           <tbody id="services"></tbody>
         </table></div>
       </div>
@@ -193,6 +198,7 @@
           <button type="button" id="export-sources" disabled>Sources CSV</button>
           <button type="button" id="export-logins" disabled>Logins CSV</button>
           <button type="button" id="export-json" disabled>Report JSON</button>
+          <button type="button" id="export-html" disabled title="A page you can print or save as PDF">Report page</button>
         </div>
       </div>
       <div class="stats">
@@ -237,7 +243,7 @@
         <div class="panel">
           <h2>Failed attempts by source</h2>
           <div class="scroll"><table>
-            <thead><tr><th>Address</th><th>Country</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>Assessment</th></tr></thead>
+            <thead><tr><th>Address</th><th>Country</th><th>Attempts</th><th>Usernames tried</th><th>Last seen</th><th>ATT&amp;CK</th><th></th></tr></thead>
             <tbody id="s-attackers"></tbody>
           </table></div>
         </div>
@@ -249,8 +255,44 @@
           </table></div>
         </div>
       </div>
-      <p class="muted">MITRE ATT&amp;CK: T1110 Brute Force (5 or more failures from one address in the period),
-        T1078 Valid Accounts (a successful login after that). These are indicators to investigate, not proof.</p>
+      <div class="panel">
+        <h2>MITRE ATT&amp;CK techniques seen</h2>
+        <div id="attack-list" class="attack-list"></div>
+        <p class="muted fine">Matched from SSH log lines only: 5 or more failures from one address, how many accounts it tried, and a
+          login that worked afterwards. They are indicators to investigate, not proof. ATT&amp;CK&reg; is a registered trademark of
+          The MITRE Corporation; technique names come from <a href="https://attack.mitre.org" target="_blank" rel="noopener noreferrer">attack.mitre.org</a>.</p>
+      </div>
+      <div class="panel" id="blocked-panel">
+        <h2>Blocked addresses <span id="blocked-via" class="muted"></span></h2>
+        <p id="blocked-note" class="muted" role="status"></p>
+        <div class="scroll" id="blocked-wrap"><table>
+          <thead><tr><th>Address</th><th>By</th><th>Blocked</th><th></th></tr></thead>
+          <tbody id="blocked"></tbody>
+        </table></div>
+      </div>
+      <dialog id="svc-dialog" aria-labelledby="svc-title">
+        <form method="dialog">
+          <h3 id="svc-title"><span id="svc-action">Restart</span> <span id="svc-unit"></span>?</h3>
+          <p id="svc-text"></p>
+          <p id="svc-error" class="bad" role="alert"></p>
+          <div class="dialog-buttons">
+            <button type="button" id="svc-cancel">Cancel</button>
+            <button type="button" id="svc-confirm" class="danger">Confirm</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog id="ban-dialog" aria-labelledby="ban-title">
+        <form method="dialog">
+          <h3 id="ban-title">Block <span id="ban-ip"></span>?</h3>
+          <p>All traffic from this address to this server will be dropped using <b id="ban-where"></b>. It stops this one address only,
+            and VPNs or other addresses are not affected. You can unblock it from the list below.</p>
+          <p id="ban-error" class="bad" role="alert"></p>
+          <div class="dialog-buttons">
+            <button type="button" id="ban-cancel">Cancel</button>
+            <button type="button" id="ban-confirm" class="danger">Block address</button>
+          </div>
+        </form>
+      </dialog>
       <p class="muted fine">Country lookup uses GeoIP2Fast with MaxMind GeoLite2 data: this product includes GeoLite2 data
         created by MaxMind, available from https://www.maxmind.com. Map: Natural Earth. Country positions:
         mledoze/countries (ODbL).</p>
@@ -289,6 +331,123 @@
         </table></div>
         <p id="tool-notes" class="muted"></p>
       </div>
+    </section>
+
+    <section id="view-updates" class="view" hidden>
+      <div class="stats">
+        <div class="stat t-info"><b id="u-count">-</b><span>Updates waiting</span></div>
+        <div class="stat t-warn"><b id="u-security">-</b><span>Security updates</span></div>
+        <div class="stat t-ok"><b id="u-reboot">-</b><span>Restart needed</span></div>
+        <div class="stat t-info"><b id="u-checked">-</b><span>Package list refreshed</span></div>
+        <div class="stat t-info"><b id="u-auto">-</b><span>Automatic security updates</span></div>
+      </div>
+      <p id="u-note" class="muted" role="status"></p>
+      <div class="two">
+        <div class="panel">
+          <h2>Waiting to install</h2>
+          <div class="scroll"><table>
+            <thead><tr><th>Package</th><th>Installed</th><th>Available</th><th>Type</th></tr></thead>
+            <tbody id="u-packages"></tbody>
+          </table></div>
+          <p class="muted fine">TuxDeck only shows this list. To install, run <code>sudo apt update &amp;&amp; sudo apt upgrade</code> in the Terminal page.</p>
+        </div>
+        <div class="panel">
+          <h2>Recent package changes</h2>
+          <div class="scroll"><table>
+            <thead><tr><th>Time</th><th>Command</th><th>Upgraded</th><th>New</th></tr></thead>
+            <tbody id="u-runs"></tbody>
+          </table></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-docker" class="view" hidden>
+      <div class="stats">
+        <div class="stat t-ok"><b id="d-running">-</b><span>Running</span></div>
+        <div class="stat t-info"><b id="d-stopped">-</b><span>Stopped</span></div>
+        <div class="stat t-info"><b id="d-images">-</b><span>Images</span></div>
+      </div>
+      <p id="d-note" class="muted" role="status"></p>
+      <div class="panel">
+        <h2>Containers</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Name</th><th>Image</th><th>State</th><th>Status</th><th>Ports</th></tr></thead>
+          <tbody id="d-containers"></tbody>
+        </table></div>
+      </div>
+      <div class="panel">
+        <h2>Images</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Image</th><th>Size</th><th>Created</th></tr></thead>
+          <tbody id="d-imagelist"></tbody>
+        </table></div>
+        <p class="muted fine">Read only. To start or stop containers use the Terminal page. The account you log in with must be in the <code>docker</code> group to see anything here.</p>
+      </div>
+    </section>
+
+    <section id="view-schedule" class="view" hidden>
+      <div class="stats">
+        <div class="stat t-info"><b id="c-timers">-</b><span>Systemd timers</span></div>
+        <div class="stat t-info"><b id="c-cron">-</b><span>Cron jobs</span></div>
+      </div>
+      <div class="panel">
+        <h2>Systemd timers</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Timer</th><th>Runs</th><th>Next and last run</th></tr></thead>
+          <tbody id="c-timerlist"></tbody>
+        </table></div>
+      </div>
+      <div class="panel">
+        <h2>Cron jobs</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>When</th><th>Command</th><th>From</th></tr></thead>
+          <tbody id="c-cronlist"></tbody>
+        </table></div>
+        <p class="muted fine">Shows your own crontab and the system ones in <code>/etc/crontab</code> and <code>/etc/cron.d</code>. Other users' crontabs need root to read.</p>
+      </div>
+    </section>
+
+    <section id="view-users" class="view" hidden>
+      <div class="stats">
+        <div class="stat t-info"><b id="a-total">-</b><span>Accounts</span></div>
+        <div class="stat t-warn"><b id="a-admin">-</b><span>With admin rights</span></div>
+        <div class="stat t-ok"><b id="a-login">-</b><span>Can log in</span></div>
+      </div>
+      <div class="panel">
+        <h2>Accounts</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>User</th><th>Admin</th><th>Login shell</th><th>Groups</th><th>Last login</th></tr></thead>
+          <tbody id="a-list"></tbody>
+        </table></div>
+        <p class="muted fine">Root and normal accounts only (user id 1000 and up). Password details need root, so they are not shown here. Add or remove accounts in the Terminal page.</p>
+      </div>
+    </section>
+
+    <section id="view-history" class="view" hidden>
+      <div class="toolbar">
+        <div id="hist-range" class="chips" role="group" aria-label="Time range">
+          <button type="button" data-hours="1">1 hour</button>
+          <button type="button" data-hours="6">6 hours</button>
+          <button type="button" data-hours="24" class="on">24 hours</button>
+          <button type="button" data-hours="168">7 days</button>
+          <button type="button" data-hours="720">30 days</button>
+        </div>
+        <span id="hist-note" class="muted" role="status"></span>
+      </div>
+      <div class="stats">
+        <div class="stat t-info"><b id="h-cpu">-</b><span>CPU average</span></div>
+        <div class="stat t-warn"><b id="h-cpu-peak">-</b><span>CPU peak</span></div>
+        <div class="stat t-ok"><b id="h-ram">-</b><span>Memory average</span></div>
+        <div class="stat t-info"><b id="h-in">-</b><span>Peak download</span></div>
+        <div class="stat t-info"><b id="h-out">-</b><span>Peak upload</span></div>
+      </div>
+      <div class="pair">
+        <div class="panel"><h2>CPU <span class="legend"><i class="c-cpu"></i>Average <span class="muted">dashed: busiest moment</span></span></h2><canvas id="h-cpu-chart" class="tl" aria-label="CPU history"></canvas></div>
+        <div class="panel"><h2>Memory</h2><canvas id="h-ram-chart" class="tl" aria-label="Memory history"></canvas></div>
+        <div class="panel"><h2>Network traffic <span class="legend"><i class="c-in"></i>In <i class="c-out"></i>Out</span></h2><canvas id="h-net-chart" class="tl" aria-label="Network history"></canvas></div>
+        <div class="panel"><h2>Disk used</h2><canvas id="h-disk-chart" class="tl" aria-label="Disk history"></canvas></div>
+      </div>
+      <p class="muted">TuxDeck's history service takes a reading every 30 seconds and keeps 31 days. Long ranges show averages, with the busiest moment dashed.</p>
     </section>
 
     <section id="view-ports" class="view" hidden>
@@ -338,7 +497,7 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.15.0</footer>
+    <footer class="muted">TuxDeck 0.17.0</footer>
     </div>
   </main>
 </div>
@@ -352,7 +511,9 @@
 <script src="/static/vendor/xterm.js"></script>
 <script src="/static/vendor/addon-fit.js"></script>
 <script src="/static/icons.js"></script>
+<script src="/static/attack.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/report.js"></script>
 <script src="/static/terminal.js"></script>
 </body>
 </html>

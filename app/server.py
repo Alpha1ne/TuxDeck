@@ -17,6 +17,8 @@ from . import geo
 
 BASE = Path(__file__).resolve().parent.parent
 HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
+ADMIN_HELPER = os.environ.get("TUXDECK_ADMIN_SOCKET", "/run/tuxdeck-admin.sock")  # blocks addresses, see admin.py
+ADMIN_ACTIONS = ("status", "ban", "unban", "start", "stop", "restart")
 WINDOW = 300               # seconds that a failed login is remembered
 MAX_FAILURES = 5           # failed logins per address (an IPv6 /64 counts as one address)
 MAX_NAME_FAILURES = 20     # failed logins for one typed username, from anywhere
@@ -226,6 +228,47 @@ async def run_until_first_ends(*coroutines):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def ask_admin(action, ip, user, client, unit=None):
+    """Pass one request to the firewall helper (a separate program with the rights this server lacks)."""
+    gone = {"ok": action == "status", "can": False,
+            "error": "The firewall helper is not running (systemctl status tuxdeck-admin.socket)."}
+    body = {"action": action, "ip": ip, "user": user, "client": client}
+    if unit is not None:
+        body["unit"] = unit
+    request = json.dumps(body).encode() + b"\n"
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(ADMIN_HELPER), 5)
+    except (OSError, asyncio.TimeoutError):
+        return gone
+    try:
+        writer.write(request)
+        await writer.drain()
+        reply = json.loads(await asyncio.wait_for(reader.readline(), 30))
+    except (OSError, asyncio.TimeoutError, ValueError, asyncio.LimitOverrunError):
+        return {"ok": False, "error": "The firewall helper did not answer."}
+    finally:
+        writer.close()
+    if not isinstance(reply, dict):
+        return {"ok": False, "error": "The firewall helper did not answer."}
+    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action") if k in reply}
+
+
+async def relay_admin(ws, message):
+    """The page asked for {"admin": "status" | "ban" | "unban", "ip": "..."}; answer it here, not in the bridge."""
+    try:
+        request = json.loads(message)
+        action, ip, unit = request.get("admin"), request.get("ip"), request.get("unit")
+    except (ValueError, AttributeError):
+        return
+    if action not in ADMIN_ACTIONS or not (ip is None or isinstance(ip, str) and len(ip) <= 45) \
+            or not (unit is None or isinstance(unit, str) and len(unit) <= 90):
+        return
+    reply = await ask_admin(action, ip, ws.state.user, ws.client.host, unit)
+    if action != "status":
+        log.info("%s %r by %r from %s: %s", action, ip or unit, ws.state.user, ws.client.host, "done" if reply.get("ok") else reply.get("error"))
+    await ws.send_text(json.dumps({"admin": {**reply, "action": action, "ip": ip, "unit": unit}}))
+
+
 async def serve_dashboard(ws):
     connection = await authenticate(ws, "dashboard")
     if not connection:
@@ -251,8 +294,11 @@ async def serve_dashboard(ws):
             message = await ws.receive_text()  # e.g. {"range": 7}; the bridge checks it
             last_active = time.monotonic()  # the page only sends messages while someone is using it
             if message != PING and len(message) <= 200 and "\n" not in message:
-                writer.write(message.encode() + b"\n")
-                await writer.drain()
+                if message.startswith('{"admin"'):
+                    await relay_admin(ws, message)
+                else:
+                    writer.write(message.encode() + b"\n")
+                    await writer.drain()
 
     async def watch_idle():
         if not limit:
