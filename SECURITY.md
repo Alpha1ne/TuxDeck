@@ -63,6 +63,22 @@ small, and the web app, which is the exposed part, is the one that is sandboxed.
 - **Audit:** every accepted or refused login is logged with the address (`sudo journalctl -u tuxdeck -u 'tuxdeck-session@*'`).
   The helper also sets the Linux audit login UID when the kernel allows it, so `auditd` records can name the user.
 
+## Two-factor login (optional)
+
+- **Off by default, recommended.** Each account turns it on for itself from the Security page. It uses standard
+  time-based codes (TOTP, RFC 6238: 6 digits, 30 seconds, one step of clock drift allowed), so any authenticator app works.
+- **Where the secret lives:** `/etc/tuxdeck/2fa/<uid>.json`, readable only by root and handled only by the root login helper.
+  The web service never sees it after setup. Backup codes are stored as SHA-256 hashes and each works once.
+- **Replay:** a code that was accepted cannot be used again.
+- **Lockout:** 5 wrong codes lock that account's second step for 15 minutes, and even a correct code is refused meanwhile.
+  Wrong codes also count toward the address limits above. Someone who knows the password can therefore lock the real user out for 15 minutes.
+- **Fails closed:** if the account's file is damaged, login is refused with a message naming the recovery command.
+- **Recovery:** `sudo tuxdeck-2fa reset <user>` (needs root on the server).
+- **Terminal:** opening the terminal asks for the code too.
+- **What it reveals:** the code step appears only after the password was right, so it tells someone with a guessed password that the password is correct.
+- **What it does not cover:** SSH, `sudo`, or anything else on the server. It protects only the dashboard and its terminal.
+- **Clock:** codes depend on the server's clock being right. Keep time sync on (`timedatectl`).
+
 ## Sessions
 
 - **Idle logout:** the dashboard logs you out after **15 minutes** without use. It warns you in the last minute;
@@ -197,6 +213,7 @@ other commands or change unit files. Each change is written to the journal.
 - History is kept for 31 days. Anyone in `tuxdeck-users` can read it, including other users' load patterns.
 - A dashboard user in the `systemd-journal` or `adm` group can read the whole system journal, including
   other users' messages. Only add people you trust to those groups.
+- Two-factor is per account and optional; it cannot yet be required for everyone.
 - Someone who knows a username can lock that name out of the dashboard for 5 minutes by failing 20 logins.
   SSH is not affected.
 - Counters and sessions live in memory and reset when the web service restarts.

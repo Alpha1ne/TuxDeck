@@ -1,0 +1,43 @@
+#!/bin/bash
+# tuxdeck-2fa - recovery tool for TuxDeck two-factor login. Run as root.
+#   sudo tuxdeck-2fa status          which accounts have two-factor on
+#   sudo tuxdeck-2fa reset USER      turn two-factor off for USER (lost phone and backup codes)
+set -euo pipefail
+DIR="${TUXDECK_2FA_DIR:-/etc/tuxdeck/2fa}"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run this with sudo: it reads files only root can open." >&2
+  exit 1
+fi
+
+case "${1:-}" in
+  status)
+    found=0
+    if [ -d "$DIR" ]; then
+      for f in "$DIR"/*.json; do
+        [ -e "$f" ] || continue
+        uid="$(basename "$f" .json)"
+        name="$(getent passwd "$uid" | cut -d: -f1 || true)"
+        echo "two-factor ON: ${name:-uid $uid}"
+        found=1
+      done
+    fi
+    [ "$found" -eq 1 ] || echo "No account has two-factor turned on."
+    ;;
+  reset)
+    user="${2:-}"
+    if [ -z "$user" ]; then echo "Usage: sudo tuxdeck-2fa reset USER" >&2; exit 1; fi
+    if ! uid="$(id -u -- "$user" 2>/dev/null)"; then echo "No such user: $user" >&2; exit 1; fi
+    file="$DIR/$uid.json"
+    if [ -e "$file" ]; then
+      rm -f -- "$file"
+      echo "Two-factor turned off for $user. They can log in with the password and set it up again."
+    else
+      echo "$user has no two-factor file; nothing to do."
+    fi
+    ;;
+  *)
+    echo "Usage: sudo tuxdeck-2fa status | reset USER" >&2
+    exit 1
+    ;;
+esac

@@ -229,6 +229,21 @@ and another program on the same port would look the same. Tools that are not in 
 (`app/inventory.py`, `CATALOG`) only appear under "Software added by people". TuxDeck does not add anyone
 to the `docker` group, because that group is as powerful as root.
 
+## Two-factor login (optional, recommended)
+
+![Two-factor card on the Security page](docs/two-factor-card.png)
+
+A stolen password alone then no longer gets anyone in. It works with any authenticator app (Google Authenticator, Aegis,
+Microsoft Authenticator, 1Password and others).
+
+1. Log in, open **Security**, press **Turn on** in the *Two-factor login* card (or **Set it up** on the banner).
+2. Type your password, scan the QR code with the app (or type the setup key), and type the 6-digit code the app shows.
+3. Save the 8 backup codes somewhere safe. Each works once if you lose your phone, and they are shown only once.
+
+From then on, logging in to the dashboard or the terminal asks for a code after the password. To turn it off, use the same card
+(password and a code needed). If you lose the phone and the backup codes, someone with root on the server runs
+`sudo tuxdeck-2fa reset <user>`. The server's clock must be correct, or codes will not match.
+
 ## Security panel
 
 | Indicator | Rule (selected period) | MITRE ATT&CK |
@@ -344,6 +359,7 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 - Only members of `tuxdeck-users` can log in. Root and `nologin` accounts are refused, and every kind of
   failure gives the same message after about the same delay.
 - Passwords are checked by PAM and are never stored or logged.
+- Optional two-factor login (recommended), see above. It protects the dashboard and terminal, not SSH.
 - 5 failed logins from one address block it for 5 minutes; there are also per-username limits and caps on
   connections and sessions.
 - The web app runs as an unprivileged user with a strict systemd sandbox. Only a small helper runs as root,
@@ -393,6 +409,7 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `tests/` | Tests: `python3 -m unittest discover tests` (the web server tests need `pip install fastapi httpx` and are skipped without them) |
 | `app/bridge.py` | Collects system information |
 | `app/terminal.py` | Runs the shell for the web terminal |
+| `app/totp.py` | Two-factor codes and their storage (`tuxdeck-2fa` is the recovery command) |
 | `app/alerts.py` | Telegram and email alerts (`tuxdeck-alerts` command) |
 | `app/geo.py` | Offline country lookup |
 | `app/inventory.py` | Finds installed tools and services (the list of known tools is `CATALOG`) |

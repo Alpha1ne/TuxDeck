@@ -29,6 +29,7 @@ MAX_USER_SESSIONS = 6      # logged-in sessions for one account
 LOGIN_SLOTS = 12           # logins being checked at the same moment
 FIRST_MESSAGE_SECONDS = 10
 METRICS_TOKEN_FILE = os.environ.get("TUXDECK_METRICS_TOKEN", "/etc/tuxdeck/metrics.token")  # no file: /metrics is off
+TWOFACTOR_OPS = ("status", "begin", "confirm", "disable")
 PING = '{"ping":1}'        # sent by the page while someone is using it
 
 log = logging.getLogger("uvicorn.error")
@@ -177,10 +178,17 @@ async def authenticate(ws, mode):
         user, password = login["user"], login["password"]
         if not isinstance(user, str) or not isinstance(password, str):
             raise ValueError
-        size = {}
+        code = login.get("code") or ""
+        if not isinstance(code, str) or len(code) > 40:
+            raise ValueError
+        size = {"code": code}
+        if mode == "2fa":
+            if login.get("op") not in TWOFACTOR_OPS:
+                raise ValueError
+            size.update({"mode": "2fa", "op": login["op"]})
         if mode == "terminal":
-            size = {"mode": "terminal", "cols": min(max(int(login["cols"]), 1), 500),
-                    "rows": min(max(int(login["rows"]), 1), 200)}
+            size.update({"mode": "terminal", "cols": min(max(int(login["cols"]), 1), 500),
+                         "rows": min(max(int(login["rows"]), 1), 200)})
     except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError, TypeError,
             OverflowError, RecursionError):
         # Not a login message from our page. Close it ourselves instead of relying on the server.
@@ -228,11 +236,23 @@ async def authenticate(ws, mode):
     finally:
         slots().release()
     del password, login, request
+    if answer.get("need_code"):  # the password was right: ask for the code. That step is not a guess, so it is not counted
+        writer.close()
+        forget(attempt, *counted)
+        await ws.send_json({"need_code": True})
+        await ws.close()
+        return None
     if "error" in answer:
         writer.close()
         log.warning("Failed login for %r from %s", user[:64], address)
         return await fail(answer["error"])
     forget(attempt, *counted)
+    if mode == "2fa":  # a settings request: answer it and finish, no session
+        writer.close()
+        log.info("Two-factor %s by %r from %s", size.get("op"), user, address)
+        await ws.send_json(answer)
+        await ws.close()
+        return None
     if not open_session(user):
         writer.close()
         return await fail("Too many open sessions. Close one and try again.")
@@ -343,6 +363,11 @@ async def serve_dashboard(ws):
         close_session(ws.state.user)
 
 
+async def authenticate_only(ws):
+    """Two-factor settings: authenticate() answers the request itself, so there is nothing left to serve."""
+    await authenticate(ws, "2fa")
+
+
 async def serve_terminal(ws):
     """A shell for the logged-in user. The password is asked for again every time."""
     connection = await authenticate(ws, "terminal")
@@ -388,6 +413,11 @@ async def guarded(ws, serve):
 @app.websocket("/ws")
 async def dashboard(ws: WebSocket):
     await guarded(ws, serve_dashboard)
+
+
+@app.websocket("/2fa")
+async def twofactor(ws: WebSocket):
+    await guarded(ws, authenticate_only)
 
 
 @app.websocket("/term")

@@ -22,7 +22,8 @@ const TermPanel = (() => {
     set("term-message", message || "");
   }
 
-  function open(password) {
+  let held = "";  // the password, kept only while the code is being typed
+  function open(password, code) {
     $("term-gate").hidden = true;
     $("term-box").hidden = false;
     set("term-title", `${$("user").value}@${data.host || "server"}`);
@@ -38,12 +39,22 @@ const TermPanel = (() => {
     const ws = socket = new WebSocket(`wss://${location.host}/term`);
     let opened = false;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ user: $("user").value, password, cols: term.cols, rows: term.rows }));
+      ws.send(JSON.stringify({ user: $("user").value, password, code: code || "", cols: term.cols, rows: term.rows }));
     };
     ws.onmessage = (event) => {
       const message = JSON.parse(event.data);
-      if (message.error) { close(message.error); return; }
-      if (message.ok) { opened = true; return; }
+      if (message.need_code) {
+        held = password;
+        close("Enter the 6-digit code from your authenticator app, or a backup code.");
+        $("term-code").hidden = false; $("term-code").focus();
+        return;
+      }
+      if (message.error) {
+        close(message.error);
+        if (!/code/i.test(message.error)) { held = ""; $("term-code").hidden = true; } else { $("term-code").hidden = false; $("term-code").focus(); }
+        return;
+      }
+      if (message.ok) { opened = true; held = ""; $("term-code").hidden = true; $("term-code").value = ""; return; }
       if (message.o) term.write(decode(message.o));
       if (message.exit !== undefined) close("The terminal was closed.");
     };
@@ -56,10 +67,13 @@ const TermPanel = (() => {
 
   $("term-gate").addEventListener("submit", (event) => {
     event.preventDefault();
-    const password = $("term-password").value;
-    $("term-password").value = "";
+    const stepTwo = !$("term-code").hidden;
+    const password = stepTwo ? held : $("term-password").value;
+    if (!password) { set("term-message", "Type your password."); return; }
+    const code = stepTwo ? $("term-code").value.trim() : "";
+    $("term-password").value = ""; $("term-code").value = "";
     set("term-message", "");
-    open(password);
+    open(password, code);
   });
   $("term-close").addEventListener("click", () => close());
   document.querySelector('nav [data-view="terminal"]').addEventListener("click", () => {

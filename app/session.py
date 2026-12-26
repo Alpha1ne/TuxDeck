@@ -12,11 +12,22 @@ import pwd
 import random
 import re
 import signal
+import socket
 import sys
 import time
 from ctypes import CFUNCTYPE, POINTER, byref, c_char_p, c_int, c_void_p
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_totp():
+    """Two-factor code lives next to this file; loaded by path because isolated mode has no import path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tuxdeck_totp", os.path.join(HERE, "totp.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 BRIDGE = os.path.join(HERE, "bridge.py")
 TERMINAL = os.path.join(HERE, "terminal.py")
 TERMINAL_OFF = "/etc/tuxdeck/terminal.off"  # create this file to turn the terminal off
@@ -107,6 +118,9 @@ def main():
         user, password = str(request["user"]), str(request["password"])
         address = str(request.get("address", ""))
         terminal = request.get("mode") == "terminal"
+        settings_mode = request.get("mode") == "2fa"
+        code = str(request.get("code") or "")[:40]
+        operation = str(request.get("op") or "")
         columns = min(max(int(request.get("cols", 80)), 1), 500)
         rows = min(max(int(request.get("rows", 24)), 1), 200)
         if "\0" in user + password + address:
@@ -132,9 +146,22 @@ def main():
     if not accepted:
         return reply({"error": "Wrong username or password."})
 
+    totp = load_totp()
+    if settings_mode:
+        log(f"two-factor {safe(operation, 12)} for {safe(account.pw_name)}")
+        return reply(totp.run_operation(account.pw_uid, account.pw_name, socket.gethostname(), operation, code))
+    gate = totp.login_gate(account.pw_uid, code)
+    if gate != "ok":
+        if gate != "need_code":
+            log(f"two-factor {gate} for {safe(account.pw_name)} from {safe(address)}")
+        messages = {"locked": "Too many wrong codes. Wait 15 minutes.", "wrong": "Wrong code. Try again.",
+                    "broken": f"Two-factor settings for this account are damaged. Ask the server admin to run: sudo tuxdeck-2fa reset {account.pw_name}"}
+        return reply({"need_code": True} if gate == "need_code" else {"error": messages.get(gate, "Wrong code. Try again.")})
+
     if terminal and os.path.exists(TERMINAL_OFF):
         return reply({"error": "The terminal is turned off on this server."})
 
+    two_factor = totp.enabled(account.pw_uid)  # read now, while still root
     log(f"accepted {'terminal' if terminal else 'dashboard'} login for {safe(account.pw_name)} from {safe(address)}")
     set_loginuid(account.pw_uid)
     # Drop root for good before running anything else.
@@ -142,7 +169,8 @@ def main():
     os.setgid(account.pw_gid)
     os.setuid(account.pw_uid)
     environment = {"HOME": account.pw_dir, "USER": account.pw_name, "LANG": "C.UTF-8",
-                   "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+                   "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                   "TUXDECK_2FA": "1" if two_factor else "0"}
     command = ["/usr/bin/python3", "-I", BRIDGE]  # full path: Python finds its libraries from argv[0]
     if terminal:
         try:

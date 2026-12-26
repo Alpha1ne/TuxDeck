@@ -1060,9 +1060,13 @@ document.querySelectorAll("#chips button").forEach((chip) => {
   });
 });
 
+let heldPassword = "";
+$("user").addEventListener("input", () => { heldPassword = ""; $("code-row").hidden = true; });  // a different account: start again
 $("login").addEventListener("submit", (event) => {
   event.preventDefault();
   if ($("go").disabled) return; // one attempt at a time
+  if ($("code-row").hidden && !$("password").value) { set("message", "Type your password."); return; }
+  if (!$("code-row").hidden && !$("code").value.trim()) { set("message", "Type the code from your authenticator app."); return; }
   $("go").disabled = true; $("go").textContent = "Logging in...";
   const ready = () => { $("go").disabled = false; $("go").textContent = "Log in"; };
   if (socket) socket.close();
@@ -1072,14 +1076,28 @@ $("login").addEventListener("submit", (event) => {
   document.querySelectorAll("#sec-range button").forEach((b) => b.classList.toggle("on", b.dataset.days === "1"));
   set("message", "Logging in...");
   const ws = socket = new WebSocket(`wss://${location.host}/ws`);
+  const stepTwo = !$("code-row").hidden;  // the password was right and the code is being asked for
+  const password = stepTwo ? heldPassword : $("password").value;
   ws.onopen = () => {
-    ws.send(JSON.stringify({ user: $("user").value, password: $("password").value }));
+    ws.send(JSON.stringify({ user: $("user").value, password, code: stepTwo ? $("code").value.trim() : "" }));
     $("password").value = "";
   };
   ws.onmessage = (message) => {
     const reading = JSON.parse(message.data);
-    if (reading.error) { failed = true; set("message", reading.error); ready(); return; }
+    if (reading.need_code) {  // two-factor is on for this account: keep the password only until the code is typed
+      failed = true; heldPassword = password;
+      $("code-row").hidden = false; $("code").value = ""; $("code").focus();
+      set("message", "Enter the 6-digit code from your authenticator app, or a backup code.");
+      ready(); return;
+    }
+    if (reading.error) {
+      failed = true; set("message", reading.error); ready();
+      if (!/code/i.test(reading.error)) { heldPassword = ""; $("code-row").hidden = true; }  // not a code problem: start again
+      else { $("code").value = ""; $("code").focus(); }
+      return;
+    }
     if (reading.idle_limit !== undefined) {
+      heldPassword = ""; $("code-row").hidden = true; $("code").value = "";
       idleLimit = reading.idle_limit; lastInput = Date.now();
       admin = { can: false, backend: "", bans: [], error: "" };
       sendAdmin({ admin: "status" });

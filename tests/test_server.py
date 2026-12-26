@@ -49,6 +49,23 @@ class FakeHelper:
     async def handle(self, reader, writer):
         request = json.loads(await reader.readline())
         self.requests.append(request)
+        if request.get("mode") == "2fa" and request["password"] == "good":
+            writer.write(json.dumps({"ok": True, "enabled": False, "op": request["op"]}).encode() + b"\n")
+            await writer.drain()
+            writer.close()
+            return
+        if request["password"] == "needcode":  # an account with two-factor turned on
+            answer = ({"need_code": True} if not request.get("code") else {"ok": True} if request["code"] == "123456"
+                      else {"error": "Wrong code. Try again."})
+            writer.write(json.dumps(answer).encode() + b"\n" + (b'{"host": "t"}\n' if "ok" in answer else b""))
+            await writer.drain()
+            if "ok" not in answer:
+                writer.close()
+                return
+            while await reader.readline():
+                pass
+            writer.close()
+            return
         if request["password"] != "good":
             writer.write(b'{"error": "Wrong username or password."}\n')
             await writer.drain()
@@ -104,6 +121,47 @@ class ServerTests(unittest.TestCase):
         self.client = TestClient(server.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
+
+    # ---- two-factor
+    def test_account_with_two_factor_is_asked_for_a_code_and_that_is_not_a_failure(self):
+        for _ in range(server.MAX_FAILURES + 2):  # asking for the code must never lock anyone out
+            with self.client.websocket_connect("/ws", headers=ORIGIN) as session:
+                session.send_text(json.dumps({"user": "deck", "password": "needcode"}))
+                self.assertEqual(session.receive_json(), {"need_code": True})
+        self.assertEqual(server.recent(server.failures, "testclient"), 0)
+
+    def test_right_code_logs_in_and_the_code_is_passed_to_the_helper(self):
+        ws, session = login(self.client, password="needcode", code="123456")
+        self.addCleanup(leave, ws)
+        self.assertIn("idle_limit", session.receive_json())
+        self.assertEqual(self.helper.requests[-1]["code"], "123456")
+
+    def test_wrong_codes_are_counted_like_wrong_passwords(self):
+        for _ in range(server.MAX_FAILURES):
+            with self.client.websocket_connect("/ws", headers=ORIGIN) as session:
+                session.send_text(json.dumps({"user": "deck", "password": "needcode", "code": "000000"}))
+                self.assertEqual(session.receive_json(), {"error": "Wrong code. Try again."})
+        with self.client.websocket_connect("/ws", headers=ORIGIN) as session:
+            session.send_text(json.dumps({"user": "deck", "password": "needcode", "code": "123456"}))
+            self.assertIn("Too many", session.receive_json()["error"])
+
+    def test_bad_code_field_is_dropped(self):
+        for code in (5, ["1"], "x" * 41):
+            self.assertTrue(self.refused(text=json.dumps({"user": "deck", "password": "good", "code": code})))
+
+    def test_settings_socket_answers_once_and_opens_no_session(self):
+        with self.client.websocket_connect("/2fa", headers=ORIGIN) as session:
+            session.send_text(json.dumps({"user": "deck", "password": "good", "op": "status"}))
+            self.assertEqual(session.receive_json(), {"ok": True, "enabled": False, "op": "status"})
+        self.assertEqual(server.sessions, {})
+        self.assertEqual(self.helper.requests[-1]["mode"], "2fa")
+
+    def test_settings_socket_needs_the_password_and_a_known_operation(self):
+        with self.client.websocket_connect("/2fa", headers=ORIGIN) as session:
+            session.send_text(json.dumps({"user": "deck", "password": "bad", "op": "begin"}))
+            self.assertIn("error", session.receive_json())
+        self.assertTrue(self.refused("/2fa", json.dumps({"user": "deck", "password": "good", "op": "format-disk"})))
+        self.assertTrue(self.refused("/2fa", json.dumps({"user": "deck", "password": "good"})))
 
     def refused(self, path="/ws", text=None, headers=ORIGIN):
         """True if the server drops this connection without logging anyone in."""

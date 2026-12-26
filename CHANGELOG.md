@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0
+- New **two-factor login** (optional, recommended). Turn it on from the Security page: confirm your password, scan a QR code
+  with an authenticator app (or type the key), confirm one code, and save 8 one-time backup codes. After that the dashboard
+  and the terminal ask for a code as well as the password. A banner recommends it until you turn it on or press "Not now" (asked again after 14 days)
+- Wrong codes are counted like wrong passwords, and 5 wrong codes lock that account's second step for 15 minutes
+- `sudo tuxdeck-2fa reset USER` turns two-factor off for an account if the phone and backup codes are lost; `sudo tuxdeck-2fa status` lists accounts
+- The secret is kept in a root-only file (`/etc/tuxdeck/2fa`); a damaged file blocks login instead of switching two-factor off
+- The QR code is drawn in the browser by TuxDeck itself; nothing is loaded from another site
+
 ## 0.19.0
 - New **Files** page: browse, download (50 MB), upload (25 MB), new folder, rename, delete (files and empty folders), all as
   the logged-in user through the existing session

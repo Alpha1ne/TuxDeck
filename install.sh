@@ -53,6 +53,8 @@ cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.s
 install -m 755 "$SRC/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
 install -m 755 "$SRC/tuxdeck-https" /usr/local/bin/tuxdeck-https
 install -m 755 "$SRC/tuxdeck-metrics" /usr/local/bin/tuxdeck-metrics
+install -m 755 "$SRC/tuxdeck-2fa" /usr/local/bin/tuxdeck-2fa
+install -d -m 700 -o root -g root /etc/tuxdeck/2fa
 systemctl daemon-reload
 systemctl enable tuxdeck-session.socket
 systemctl restart tuxdeck-session.socket
@@ -72,6 +74,7 @@ echo "To be sure it is YOUR server, compare the SHA-256 fingerprint the browser 
 echo "  $(openssl x509 -in "$CERTS/cert.pem" -noout -fingerprint -sha256)"
 echo "To get alerts on Telegram or email, run: sudo tuxdeck-alerts setup"
 echo "For Prometheus/Grafana numbers, run: sudo tuxdeck-metrics enable"
+echo "Two-factor login is recommended: turn it on from the Security page after you log in."
 echo "For a trusted HTTPS certificate with a free DuckDNS name, run: sudo tuxdeck-https setup"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     echo "Firewall is on. To allow your LAN: sudo ufw allow from <your-subnet> to any port 9443 proto tcp"

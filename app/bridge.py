@@ -922,6 +922,7 @@ def main():
         elif not handle_requests(worker, state, 2, history, files):
             return
         data, previous = snapshot(previous)
+        data["two_factor"] = os.environ.get("TUXDECK_2FA") == "1"  # set by the login helper
         if count % 2 == 0:  # busiest processes every 4 seconds
             data["processes"] = processes()
         if count % 150 == 0:

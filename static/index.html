@@ -18,10 +18,13 @@
     <p class="muted">Server control deck</p>
     <input id="user" placeholder="Linux username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <div class="field">
-      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password">
       <button type="button" id="peek" aria-label="Show password" aria-pressed="false">Show</button>
     </div>
     <p id="caps" class="warn-text" hidden>Caps Lock is on</p>
+    <div id="code-row" hidden>
+      <input id="code" placeholder="6-digit code or backup code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="14" aria-label="Two-factor code">
+    </div>
     <button id="go">Log in</button>
     <p id="message" role="alert"></p>
     <p class="fine muted">Sign in with your Linux account. This page is encrypted with HTTPS.</p>
@@ -30,6 +33,10 @@
 
 <div id="dash" hidden>
   <div id="idle-banner" role="alert" hidden></div>
+  <div id="tf-banner" role="note" hidden>
+    <span><b>Recommended:</b> turn on two-factor login. A stolen password alone will no longer get anyone in. It takes about a minute.</span>
+    <span class="row-actions"><button type="button" id="tf-banner-setup" class="small">Set it up</button><button type="button" id="tf-banner-later" class="small">Not now</button></span>
+  </div>
   <nav aria-label="Main">
     <div class="brand"><img class="logo" src="/static/logo.svg" alt="" width="34" height="34"><b>TuxDeck</b></div>
     <button data-view="overview" class="on" aria-current="page" title="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg><span class="lbl">Overview</span></button>
@@ -190,6 +197,11 @@
     </section>
 
     <section id="view-security" class="view" hidden>
+      <div class="panel" id="tf-card">
+        <h2>Two-factor login <span id="tf-state" class="badge inactive">Off</span></h2>
+        <p id="tf-text" class="muted"></p>
+        <span class="row-actions"><button type="button" id="tf-on">Turn on</button><button type="button" id="tf-off" class="danger" hidden>Turn off</button></span>
+      </div>
       <div class="toolbar">
         <div id="sec-range" class="chips" role="group" aria-label="Time range">
           <button type="button" data-days="1" class="on">24 hours</button>
@@ -575,7 +587,8 @@
         <h2>Terminal</h2>
         <p>A shell on this server, running as <b id="term-user"></b> with that account's permissions only.
           Confirm your password to open it.</p>
-        <input id="term-password" type="password" placeholder="Password" autocomplete="current-password" required>
+        <input id="term-password" type="password" placeholder="Password" autocomplete="current-password">
+        <input id="term-code" placeholder="6-digit code or backup code" inputmode="numeric" autocomplete="one-time-code" maxlength="14" aria-label="Two-factor code" hidden>
         <button>Open terminal</button>
         <p id="term-message" role="alert"></p>
       </form>
@@ -589,7 +602,7 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.19.0</footer>
+    <footer class="muted">TuxDeck 0.20.0</footer>
     </div>
   </main>
 </div>
@@ -602,6 +615,35 @@
     <div class="dialog-buttons">
       <button type="button" id="fs-cancel">Cancel</button>
       <button type="submit" id="fs-confirm">OK</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="tf-dialog" aria-labelledby="tf-title">
+  <form method="dialog" id="tf-form">
+    <h3 id="tf-title">Two-factor login</h3>
+    <div id="tf-pw" class="tf-step">
+      <p id="tf-pw-text">Confirm your password to continue.</p>
+      <input id="tf-password" type="password" placeholder="Password" autocomplete="current-password">
+      <input id="tf-off-code" placeholder="Current 6-digit code or a backup code" inputmode="numeric" autocomplete="one-time-code" maxlength="14" hidden>
+    </div>
+    <div id="tf-scan" class="tf-step" hidden>
+      <p><b>1.</b> In an authenticator app (Google Authenticator, Aegis, Microsoft Authenticator, 1Password...) add an account and scan this code:</p>
+      <canvas id="tf-qr" width="220" height="220" role="img" aria-label="QR code for the authenticator app"></canvas>
+      <p class="muted fine">Cannot scan? Choose "enter a setup key" in the app and type this key (spaces do not matter):</p>
+      <p><code id="tf-secret" class="secret"></code></p>
+      <p><b>2.</b> Type the 6-digit code the app shows now:</p>
+      <input id="tf-confirm-code" placeholder="123456" inputmode="numeric" autocomplete="one-time-code" maxlength="7">
+    </div>
+    <div id="tf-codes" class="tf-step" hidden>
+      <p><b>Two-factor is on.</b> Save these backup codes somewhere safe, like a password manager. Each one works <b>once</b> if you lose your phone, and they will not be shown again.</p>
+      <pre id="tf-backup" class="backup"></pre>
+      <span class="row-actions"><button type="button" id="tf-copy" class="small">Copy</button><button type="button" id="tf-save" class="small">Download .txt</button></span>
+      <label class="check"><input type="checkbox" id="tf-saved"> I have saved them</label>
+    </div>
+    <p id="tf-error" class="bad" role="alert"></p>
+    <div class="dialog-buttons">
+      <button type="button" id="tf-cancel">Cancel</button>
+      <button type="submit" id="tf-go">Continue</button>
     </div>
   </form>
 </dialog>
@@ -619,5 +661,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/report.js"></script>
 <script src="/static/terminal.js"></script>
+<script src="/static/qr.js"></script>
+<script src="/static/twofactor.js"></script>
 </body>
 </html>
