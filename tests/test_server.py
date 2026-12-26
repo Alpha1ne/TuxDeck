@@ -307,6 +307,19 @@ class ServerTests(unittest.TestCase):
         time.sleep(0.4)
         self.assertEqual(self.helper.from_browser, [probe])
 
+    def test_file_pieces_may_be_large_but_not_other_messages(self):
+        ws, session = login(self.client)
+        self.addCleanup(leave, ws)
+        session.receive_json()
+        session.receive_json()
+        piece = '{"fs":{"op":"put","id":"u","seq":0,"data":"' + "A" * 60000 + '"}}'
+        junk = '{"range":' + "1" * 60000 + "}"
+        session.send_text(piece)
+        session.send_text(junk)
+        session.send_text('{"fs":{"op":"put","data":"' + "A" * 80000 + '"}}')  # over the cap
+        time.sleep(0.4)
+        self.assertEqual(self.helper.from_browser, [piece])
+
     def test_idle_logout_can_be_turned_off_and_bad_values_fall_back(self):
         for value, expected in (("0", 0.0), ("junk", 900.0), ("-5", 0.0), ("30", 1800.0)):
             with mock.patch.dict(os.environ, {"TUXDECK_IDLE_MINUTES": value}):

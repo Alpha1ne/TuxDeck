@@ -8,7 +8,7 @@ A lightweight, Cockpit-style web dashboard for Linux servers. Log in with your n
 account, then monitor the server, check its security, see which tools and services run on it, and
 open a terminal, all from a browser. See the [changelog](CHANGELOG.md) for what changed in each version.
 
-> **Status:** version 0.18.0. Checked with automated tests and an independent code review, but **not professionally audited**.
+> **Status:** version 0.19.0. Checked with automated tests and an independent code review, but **not professionally audited**.
 > Read [SECURITY.md](SECURITY.md) before you put it on a real server, and keep it off the open internet.
 
 ## Screenshots
@@ -36,6 +36,10 @@ Shown with sample data.
 ![Schedule page](docs/schedule.png)
 
 ![Users page](docs/users.png)
+
+![Files page](docs/files.png)
+
+![Disk page](docs/disk.png)
 
 ![Firewall page](docs/firewall.png)
 
@@ -69,6 +73,12 @@ Shown with sample data.
 - Shows the real logo of each tool (62 of them) on the cards, the detail view, matching Services rows and the
   added-software table. The logos are bundled with TuxDeck, so no page loads anything from another site
 - A second table lists software that people installed on purpose (apt history and snaps)
+
+**Files and disk**
+- **Files** page: browse, download (up to 50 MB), upload (up to 25 MB), make folders, rename and delete (files and empty
+  folders). Everything happens as the account you logged in with, never as root
+- **Disk** page: what is using the space, biggest first, with bars you can click into. It stays on one disk and
+  gives up after 10 seconds on huge folders, saying so
 
 **Server management**
 - **Firewall** page: your ufw rules in order, with TuxDeck's own blocks marked (read only; sudo or admin accounts)
@@ -142,7 +152,7 @@ git clone https://github.com/Alpha1ne/TuxDeck.git
 cd TuxDeck
 bash packaging/build-deb.sh
 sudo apt update
-sudo apt install ./tuxdeck_0.18.0_all.deb
+sudo apt install ./tuxdeck_0.19.0_all.deb
 ```
 
 The install script finishes by asking for a dashboard username and password (the typing is
@@ -262,6 +272,20 @@ This product includes GeoLite2 data created by MaxMind, available from <https://
 Map shapes: [Natural Earth](https://www.naturalearthdata.com) via world-atlas (ISC). Country positions:
 [mledoze/countries](https://github.com/mledoze/countries) (ODbL).
 
+## Prometheus and Grafana
+
+TuxDeck can publish its numbers for Prometheus at `https://your-server:9443/metrics`: CPU time by mode, memory, load,
+uptime, disk space per disk, network bytes per interface and the number of dashboard sessions. It does not exist (404)
+until you turn it on, and then it needs a secret token.
+
+| Command | Purpose |
+|---|---|
+| `sudo tuxdeck-metrics enable` | Make a secret token (kept in `/etc/tuxdeck/metrics.token`) and turn the page on; run again to replace the token |
+| `sudo tuxdeck-metrics show` | Print the lines to add to `prometheus.yml` (it never prints the token) |
+| `sudo tuxdeck-metrics disable` | Turn it off and delete the token |
+
+Wrong tokens are rate limited, so guessing does not work.
+
 ## Trusted HTTPS with a free DuckDNS name (no browser warning)
 
 1. Make a free name and note your token at [duckdns.org](https://www.duckdns.org), and point the name at your
@@ -304,6 +328,8 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 | `sudo tuxdeck-alerts test` | Send a test message |
 | `sudo tuxdeck-alerts status` | Show what is on, without showing secrets |
 | `sudo tuxdeck-alerts disable` | Stop the timer |
+| `sudo tuxdeck-alerts watch add nginx` | Tell me when the nginx service stops, and when it is back (also `watch remove NAME`, `watch list`) |
+| `sudo tuxdeck-alerts watch disk 90` | Tell me when the `/` disk is over 90% full (`off` to stop) |
 
 - Runs as its own `tuxdeck-alerts` user in a sandboxed systemd service, not as root and not inside the web app.
 - The settings file `/etc/tuxdeck/alerts.conf` (token and password) is readable only by root and that user (mode 0640).

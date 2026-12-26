@@ -4,11 +4,19 @@
     tuxdeck-alerts setup     ask for the details (secrets are typed hidden), then turn alerts on
     tuxdeck-alerts test      send a test message
     tuxdeck-alerts status    show what is set up
+    tuxdeck-alerts watch     choose services to watch and a disk-full level (see below)
     tuxdeck-alerts disable   turn alerts off
     tuxdeck-alerts           check once (the systemd timer does this every minute)
 
 It looks for: repeated failed SSH logins, an SSH login that worked after many failures, a
-listening port seen for the first time, and failed sudo attempts. It runs as its own user, reads
+listening port seen for the first time, failed sudo attempts, and (if you ask) a service that
+stops or a disk that is getting full:
+
+    sudo tuxdeck-alerts watch add nginx      tell me when nginx stops (and when it is back)
+    sudo tuxdeck-alerts watch remove nginx
+    sudo tuxdeck-alerts watch disk 90        tell me when the / disk is over 90% full ("off" to stop)
+    sudo tuxdeck-alerts watch list
+ It runs as its own user, reads
 only the system journal, and keeps its settings in /etc/tuxdeck/alerts.conf (readable only by
 root and that user). Standard library only.
 """
@@ -20,6 +28,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import smtplib
 import socket
 import ssl
@@ -37,6 +46,8 @@ GROUP = "tuxdeck-alerts"
 COOLDOWN = 6 * 3600     # remind about a still-active attacker every 6 hours
 MAX_LINES = 15          # lines in one message; the rest are counted
 KINDS = ("brute_force", "login_after_failures", "new_port", "failed_sudo")
+SERVICE_NAME = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}$")
+MAX_WATCHED = 30
 
 
 class AlertError(Exception):
@@ -75,6 +86,24 @@ def read_config(path=None):
 def settings_from(parser):
     section = parser["alerts"] if parser.has_section("alerts") else {}
     return {kind: str(section.get(kind, "yes")).strip().lower() in ("yes", "true", "1", "on") for kind in KINDS}
+
+
+def clean_service(text):
+    """A unit name without the .service ending, or None if it is not a plain name."""
+    name = str(text).strip()
+    name = name[:-len(".service")] if name.endswith(".service") else name
+    return name if SERVICE_NAME.match(name) and not name.startswith("-") else None
+
+
+def watch_from(parser):
+    """The [watch] section: {"services": [names], "disk": percent or 0}."""
+    section = parser["watch"] if parser is not None and parser.has_section("watch") else {}
+    names = [clean_service(n) for n in str(section.get("services", "")).replace(",", " ").split()]
+    try:
+        disk = int(str(section.get("disk_percent", "0")).strip() or 0)
+    except ValueError:
+        disk = 0
+    return {"services": [n for n in dict.fromkeys(names) if n][:MAX_WATCHED], "disk": disk if 1 <= disk <= 99 else 0}
 
 
 def write_config(data, path=None, group=GROUP):
@@ -194,9 +223,11 @@ def notify(parser, subject, text):
 
 # ---------------------------------------------------------------- what to alert about
 
-def find_events(now, state, ssh, ports, sudo, settings):
+def find_events(now, state, ssh, ports, sudo, settings, service_states=None, disks=None):
     """Decide what is new. Pure function: returns (events, new_state), where each event is
-    (severity, text). `sudo` is (names of users with failed attempts, newest timestamp) or None."""
+    (severity, text). `sudo` is (names of users with failed attempts, newest timestamp) or None.
+    `service_states` is {name: (load_state, active_state)} for watched services and `disks` is
+    [(path, percent_used, free_text, limit)] for disks over their limit."""
     state = copy.deepcopy(state)
     sent = {key: when for key, when in state.get("sent", {}).items() if now - when < 2 * 86400}
     events = []
@@ -245,6 +276,26 @@ def find_events(now, state, ssh, ports, sudo, settings):
             names = ", ".join(sorted({clean_name(u) for u in users}))
             events.append(("warning", f"{len(users)} failed sudo attempt(s) by: {names}."))
 
+    for name, (load, active) in sorted((service_states or {}).items()):
+        key = f"svc:{name}"
+        if active in ("activating", "deactivating", "reloading"):
+            continue  # a restart in progress: wait for it to settle
+        if load == "not-found":
+            once(key, 86400, "warning", f"Watched service {clean(name)} does not exist on this server. "
+                 "Check the name, or run: sudo tuxdeck-alerts watch remove " + clean(name))
+        elif active == "active":
+            if key in sent and sent[key] > 0:
+                events.append(("warning", f"Service {clean(name)} is running again."))
+            sent.pop(key, None)
+            state.setdefault("services_up", [])
+            if name not in state["services_up"]:
+                state["services_up"].append(name)
+        else:
+            once(key, COOLDOWN, "critical", f"Service {clean(name)} is {clean(active)}"
+                 + (" (it was running before)." if name in state.get("services_up", []) else "."))
+    for path, percent, free, limit in (disks or []):
+        once(f"disk:{path}", 86400, "warning", f"Disk {clean(path)} is {percent}% full ({clean(free)} free, limit {limit}%).")
+
     state["sent"], state["last_run"] = sent, now
     return events, state
 
@@ -289,6 +340,28 @@ def read_sudo_failures(bridge, since_us):
     return users, newest
 
 
+def service_state(bridge, name):
+    """(LoadState, ActiveState) from systemd. Needs no privileges."""
+    values = {}
+    for line in bridge.run(["systemctl", "show", f"{name}.service", "-p", "LoadState", "-p", "ActiveState"]):
+        key, _, value = line.partition("=")
+        values[key] = value.strip()
+    return values.get("LoadState", "unknown"), values.get("ActiveState", "unknown")
+
+
+def full_disks(limit, path="/"):
+    """[(path, percent used, free as text, limit)] when the disk is over the limit."""
+    if not limit:
+        return []
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError:
+        return []
+    percent = round(usage.used * 100 / usage.total) if usage.total else 0
+    free = f"{usage.free / 1024 ** 3:.1f} GB"
+    return [(path, percent, free, limit)] if percent >= limit else []
+
+
 def run_once():
     parser = read_config()
     if parser is None:
@@ -304,7 +377,9 @@ def run_once():
         sudo = read_sudo_failures(bridge, since)
         if sudo is None and not state.get("sudo_ts"):
             sudo = ([], since)
-    events, new_state = find_events(now, state, ssh, ports, sudo, settings)
+    watch = watch_from(parser)
+    states = {name: service_state(bridge, name) for name in watch["services"]}
+    events, new_state = find_events(now, state, ssh, ports, sudo, settings, states, full_disks(watch["disk"]))
     if events:
         subject, text = format_message(socket.gethostname(), events)
         results = notify(parser, subject, text)
@@ -374,6 +449,9 @@ def setup():
         ("login_after_failures", "An SSH login that worked after many failures"),
         ("new_port", "A new listening port"),
         ("failed_sudo", "Failed sudo attempts"))}
+    old = read_config()
+    if old is not None and old.has_section("watch"):
+        data["watch"] = dict(old["watch"])  # keep the services and disk limit chosen earlier
     write_config(data)
     print("\nSaved (readable only by root and the alerts service). Sending a test message...")
     if not send_test():
@@ -402,10 +480,50 @@ def show_status():
         return
     print("Channels:", ", ".join(s for s in ("telegram", "email") if parser.has_section(s)) or "none")
     print("Watching:", ", ".join(k for k, on in settings_from(parser).items() if on) or "nothing")
+    watch = watch_from(parser)
+    print("Services:", ", ".join(watch["services"]) or "none", "| Disk limit:", f"{watch['disk']}%" if watch["disk"] else "off")
     for command in (["systemctl", "is-active", "tuxdeck-alerts.timer"], ["systemctl", "is-enabled", "tuxdeck-alerts.timer"]):
         print(f"{command[1]}:", subprocess.run(command, capture_output=True, text=True).stdout.strip() or "unknown")
     last = load_state().get("last_run")
     print("Last check:", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(last)) if last else "not yet")
+
+
+def watch_command(args):
+    if os.geteuid() != 0 and args[:1] != ["list"]:
+        sys.exit("Run with sudo: sudo tuxdeck-alerts watch " + " ".join(args))
+    parser = read_config()
+    if parser is None:
+        sys.exit("Alerts are not set up. Run: sudo tuxdeck-alerts setup")
+    watch = watch_from(parser)
+    action = args[0] if args else "list"
+    if action == "list":
+        print("Services:", ", ".join(watch["services"]) or "none")
+        print("Disk limit:", f"{watch['disk']}% (the / disk)" if watch["disk"] else "off")
+        return
+    if action in ("add", "remove") and len(args) == 2:
+        name = clean_service(args[1])
+        if not name:
+            sys.exit("That is not a service name. Use letters, digits and . _ - @ only.")
+        if action == "add":
+            if len(watch["services"]) >= MAX_WATCHED:
+                sys.exit(f"{MAX_WATCHED} services is the most.")
+            watch["services"] = list(dict.fromkeys(watch["services"] + [name]))
+        else:
+            watch["services"] = [n for n in watch["services"] if n != name]
+    elif action == "disk" and len(args) == 2:
+        try:
+            watch["disk"] = 0 if args[1] == "off" else int(args[1])
+        except ValueError:
+            sys.exit("Use a number from 1 to 99, or off.")
+        if not 0 <= watch["disk"] <= 99:
+            sys.exit("Use a number from 1 to 99, or off.")
+    else:
+        sys.exit("Use: watch list | watch add NAME | watch remove NAME | watch disk PERCENT|off")
+    data = {section: dict(parser[section]) for section in parser.sections()}
+    data["watch"] = {"services": ", ".join(watch["services"]), "disk_percent": str(watch["disk"])}
+    write_config(data)
+    print("Saved. Watching services:", ", ".join(watch["services"]) or "none", "| Disk limit:",
+          f"{watch['disk']}%" if watch["disk"] else "off")
 
 
 def main(argv):
@@ -416,6 +534,8 @@ def main(argv):
         sys.exit(0 if send_test() else 1)
     elif command == "status":
         show_status()
+    elif command == "watch":
+        watch_command(argv[1:])
     elif command == "disable":
         sys.exit(subprocess.run(["systemctl", "disable", "--now", "tuxdeck-alerts.timer"]).returncode)
     elif command in ("", "run"):

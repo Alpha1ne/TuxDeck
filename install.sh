@@ -52,6 +52,7 @@ cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.s
    "$SRC/tuxdeck-admin.socket" "$SRC/tuxdeck-admin@.service" "$SRC/tuxdeck-admin-restore.service" /etc/systemd/system/
 install -m 755 "$SRC/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
 install -m 755 "$SRC/tuxdeck-https" /usr/local/bin/tuxdeck-https
+install -m 755 "$SRC/tuxdeck-metrics" /usr/local/bin/tuxdeck-metrics
 systemctl daemon-reload
 systemctl enable tuxdeck-session.socket
 systemctl restart tuxdeck-session.socket
@@ -70,6 +71,7 @@ echo "The browser warns about the self-signed certificate; that is expected."
 echo "To be sure it is YOUR server, compare the SHA-256 fingerprint the browser shows with:"
 echo "  $(openssl x509 -in "$CERTS/cert.pem" -noout -fingerprint -sha256)"
 echo "To get alerts on Telegram or email, run: sudo tuxdeck-alerts setup"
+echo "For Prometheus/Grafana numbers, run: sudo tuxdeck-metrics enable"
 echo "For a trusted HTTPS certificate with a free DuckDNS name, run: sudo tuxdeck-https setup"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     echo "Firewall is on. To allow your LAN: sudo ufw allow from <your-subnet> to any port 9443 proto tcp"

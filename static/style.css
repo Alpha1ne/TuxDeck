@@ -397,3 +397,15 @@ td code { font-size: 0.92em; color: var(--soft); }
 .inline-form input[type=number] { width: 6em; min-width: 0; }
 .inline-form button, #srv-refresh { border-radius: 99px; }
 td a.badge { text-decoration: none; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 0.6em 1em; align-items: center; justify-content: space-between; margin-bottom: 0.6em; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15em; font-size: 0.95em; }
+button.crumb, button.link-button { background: none; border: 0; color: var(--accent); padding: 0.1em 0.3em; cursor: pointer; font: inherit; }
+button.link-button { text-align: left; }
+button.crumb:hover, button.link-button:hover { text-decoration: underline; }
+.bars { display: grid; gap: 0.35em; }
+.bar-row { display: grid; grid-template-columns: minmax(8em, 18em) 1fr 6.5em 3.5em; gap: 0.8em; align-items: center; }
+.bar-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.bar { height: 0.7em; border-radius: 99px; background: rgba(120, 160, 255, 0.1); overflow: hidden; }
+.bar span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #4f8cff, #38d6c4); }
+#fs-input { width: 100%; box-sizing: border-box; background: rgba(8, 16, 32, 0.7); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 0.5em 0.8em; font: inherit; }
+@media (max-width: 700px) { .bar-row { grid-template-columns: 1fr 5em; } .bar-row .bar, .bar-row .num + .num { display: none; } }

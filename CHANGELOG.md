@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.0
+- New **Files** page: browse, download (50 MB), upload (25 MB), new folder, rename, delete (files and empty folders), all as
+  the logged-in user through the existing session
+- New **Disk** page: folder sizes by real disk use, biggest first, click to drill down; stays on one disk and reports a partial result after 10 seconds
+- Alerts: `tuxdeck-alerts watch add NAME` tells you when a service stops (and when it is back), and `watch disk 90` warns
+  when the disk is nearly full; `setup` keeps these choices
+- Prometheus: `/metrics` (off until `sudo tuxdeck-metrics enable`), bearer token, rate limited
+- The bridge now writes each line under a lock, so large downloads cannot garble the live readings
+
 ## 0.18.0
 - New **Firewall** page: ufw rules in order, with TuxDeck blocks marked (read only, through the root helper)
 - New **Servers** page: add other TuxDeck servers (saved in your browser) and see online or offline, reply time,

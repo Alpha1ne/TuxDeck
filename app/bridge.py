@@ -821,16 +821,27 @@ def probe_servers(items):
     return [r for r in results if r]
 
 
-def handle_requests(worker, state, timeout, history=None):
+EMIT = threading.Lock()
+
+
+def emit(message):
+    """Print one JSON line. A lock keeps lines from two threads from mixing."""
+    line = json.dumps(message) + "\n"
+    with EMIT:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+
+def handle_requests(worker, state, timeout, history=None, files=None):
     """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each):
     {"range": 7} for login history, {"history": 24} for the History page. Returns False when the
     browser has gone away."""
     ready, _, _ = select.select([0], [], [], timeout)
     if not ready:
         return True
-    chunk = os.read(0, 4096)
+    chunk = os.read(0, 65536)
     state["buffer"] += chunk
-    if not chunk or len(state["buffer"]) > 8192:
+    if not chunk or len(state["buffer"]) > 200000:  # an upload piece is up to about 70 KB
         return False
     *lines, state["buffer"] = state["buffer"].split(b"\n")
     for line in lines:
@@ -839,9 +850,11 @@ def handle_requests(worker, state, timeout, history=None):
             if "range" in request:
                 worker.ask_for(int(request["range"]))
             elif "probe" in request:
-                print(json.dumps({"probe": probe_servers(request["probe"])}), flush=True)
+                emit({"probe": probe_servers(request["probe"])})
+            elif "fs" in request and files:
+                files.submit(request["fs"])
             elif "history" in request and history:
-                print(json.dumps({"history": history.read(request["history"])}), flush=True)
+                emit({"history": history.read(request["history"])})
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
     return True
@@ -886,6 +899,8 @@ def main():
     worker, state = SecurityWorker(), {"buffer": b""}
     inventory = load_inventory()
     history = load_inventory("history")
+    files_module = load_inventory("files")
+    files = files_module.Files(emit) if files_module and not once else None
     finder = InventoryWorker(inventory) if inventory and not once else None
     seen_tools = 0
     updater, seen_updates = (UpdatesWorker() if not once else None), 0
@@ -897,12 +912,14 @@ def main():
             thread.start()
         updater.start()
         worker.start()
+        if files:
+            files.start()
         if finder:
             finder.start()
     while True:
         if once:
             time.sleep(1)
-        elif not handle_requests(worker, state, 2, history):
+        elif not handle_requests(worker, state, 2, history, files):
             return
         data, previous = snapshot(previous)
         if count % 2 == 0:  # busiest processes every 4 seconds
@@ -931,7 +948,7 @@ def main():
                 seen[0] = thread.version
                 data[key] = thread.result
         count += 1
-        print(json.dumps(data), flush=True)
+        emit(data)
         if once:
             break
 

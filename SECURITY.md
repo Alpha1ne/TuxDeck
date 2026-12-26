@@ -181,6 +181,16 @@ other commands or change unit files. Each change is written to the journal.
   of that file, can change your DuckDNS records. certbot's certificate and key are kept in `/etc/letsencrypt` and
   copied to `/etc/tuxdeck`. This script has not been run against the live Let's Encrypt and DuckDNS services by me.
 
+## Files, Disk and metrics
+
+- The Files and Disk pages run inside your own login session, so they can do exactly what your account can do on the
+  server, and no more. A person logged in as you can read, upload, rename and delete anything you could. Uploads never replace
+  an existing file unless the page asks to, and downloads and uploads are capped. Treat a dashboard login like an SSH login.
+- `/metrics` is off without `/etc/tuxdeck/metrics.token` (root:tuxdeck, mode 0640, at least 24 characters). Anyone who has the
+  token can read CPU, memory, disk and network numbers and the hostname, nothing else. Wrong tokens are counted per address
+  and refused after 5 in 5 minutes.
+- Watched-service alerts use `systemctl show`, which needs no privileges; they only read state.
+
 ## Known limitations
 
 - ATT&CK tags are heuristics from SSH log lines. They point at things to look at; they are not proof.

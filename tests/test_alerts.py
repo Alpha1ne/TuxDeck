@@ -337,3 +337,47 @@ class RunOnce(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchRules(unittest.TestCase):
+    def events(self, state, states, disks=None, now=NOW):
+        return alerts.find_events(now, state, None, None, None, {k: False for k in alerts.KINDS}, states, disks)
+
+    def test_service_that_stops_is_reported_once_then_reminded(self):
+        events, state = self.events({}, {"nginx": ("loaded", "failed")})
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0][0], "critical")
+        self.assertIn("nginx is failed", events[0][1])
+        self.assertEqual(self.events(state, {"nginx": ("loaded", "failed")}, now=NOW + 60)[0], [])
+        again, _ = self.events(state, {"nginx": ("loaded", "inactive")}, now=NOW + alerts.COOLDOWN + 1)
+        self.assertEqual(len(again), 1)
+
+    def test_running_again_is_announced_once(self):
+        _, down = self.events({}, {"db": ("loaded", "failed")})
+        events, up = self.events(down, {"db": ("loaded", "active")}, now=NOW + 120)
+        self.assertEqual([e[1] for e in events], ["Service db is running again."])
+        self.assertEqual(self.events(up, {"db": ("loaded", "active")}, now=NOW + 240)[0], [])
+
+    def test_restart_in_progress_and_healthy_services_are_quiet(self):
+        self.assertEqual(self.events({}, {"a": ("loaded", "activating"), "b": ("loaded", "active")})[0], [])
+
+    def test_wrong_name_is_flagged_once_a_day(self):
+        events, state = self.events({}, {"ngnix": ("not-found", "inactive")})
+        self.assertIn("does not exist", events[0][1])
+        self.assertEqual(self.events(state, {"ngnix": ("not-found", "inactive")}, now=NOW + 3600)[0], [])
+
+    def test_full_disk(self):
+        events, state = self.events({}, None, [("/", 93, "2.0 GB", 90)])
+        self.assertIn("93% full", events[0][1])
+        self.assertEqual(self.events(state, None, [("/", 94, "1.9 GB", 90)], now=NOW + 3600)[0], [])
+
+    def test_watch_section_is_read_safely(self):
+        parser = config(watch={"services": "nginx, bad;name, postgresql.service,nginx", "disk_percent": "150"})
+        self.assertEqual(alerts.watch_from(parser), {"services": ["nginx", "postgresql"], "disk": 0})
+        self.assertEqual(alerts.watch_from(None), {"services": [], "disk": 0})
+        self.assertIsNone(alerts.clean_service("../x"))
+        self.assertIsNone(alerts.clean_service("--now"))
+
+    def test_disk_check_only_when_over_the_limit(self):
+        self.assertEqual(alerts.full_disks(0), [])
+        self.assertEqual(alerts.full_disks(99, "/nonexistent-xyz"), [])

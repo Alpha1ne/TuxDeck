@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Turns the Prometheus page (https://this-server:9443/metrics) on or off.
+#
+#   sudo tuxdeck-metrics enable    make a secret token and turn the page on (running it again replaces the token)
+#   sudo tuxdeck-metrics show      print the lines to add to prometheus.yml (the token itself is not printed)
+#   sudo tuxdeck-metrics disable   turn the page off and delete the token
+#
+# The page needs the header "Authorization: Bearer <token>". Without a token file it does not exist (404).
+set -euo pipefail
+FILE=/etc/tuxdeck/metrics.token
+[ "$(id -u)" -eq 0 ] || { echo "Run with sudo."; exit 1; }
+case "${1:-}" in
+enable)
+    umask 077
+    head -c 32 /dev/urandom | base64 -w0 | tr -d '=+/' > "$FILE.new"
+    chown root:tuxdeck "$FILE.new"; chmod 640 "$FILE.new"
+    mv "$FILE.new" "$FILE"
+    echo "Metrics are on. The token is in $FILE (readable by root and TuxDeck only)."
+    echo "Next: sudo tuxdeck-metrics show" ;;
+show)
+    [ -f "$FILE" ] || { echo "Metrics are off. Run: sudo tuxdeck-metrics enable"; exit 1; }
+    cat <<YAML
+Copy the token file to the machine that runs Prometheus (do not paste the token into a chat or a ticket):
+
+    sudo cat $FILE      # then save it as /etc/prometheus/tuxdeck.token there, mode 600
+
+Add this to prometheus.yml:
+
+scrape_configs:
+  - job_name: tuxdeck
+    scheme: https
+    metrics_path: /metrics
+    tls_config:
+      insecure_skip_verify: true   # needed for the self-signed certificate; remove it after "tuxdeck-https setup"
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/tuxdeck.token
+    static_configs:
+      - targets: ["$(hostname -I | awk '{print $1}'):9443"]
+YAML
+    ;;
+disable)
+    rm -f "$FILE" "$FILE.new"
+    echo "Metrics are off." ;;
+*)
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

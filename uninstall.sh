@@ -9,7 +9,7 @@ systemctl disable --now tuxdeck-history tuxdeck-admin.socket tuxdeck-admin-resto
 nft delete table inet tuxdeck 2>/dev/null || true
 rm -f /etc/systemd/system/tuxdeck.service /etc/systemd/system/tuxdeck-session.socket \
     /etc/systemd/system/tuxdeck-session@.service /etc/pam.d/tuxdeck \
-    /etc/systemd/system/tuxdeck-alerts.service /etc/systemd/system/tuxdeck-alerts.timer /usr/local/bin/tuxdeck-alerts /usr/local/bin/tuxdeck-https \
+    /etc/systemd/system/tuxdeck-alerts.service /etc/systemd/system/tuxdeck-alerts.timer /usr/local/bin/tuxdeck-alerts /usr/local/bin/tuxdeck-https /usr/local/bin/tuxdeck-metrics \
     /etc/systemd/system/tuxdeck-history.service /etc/systemd/system/tuxdeck-admin.socket \
     /etc/systemd/system/tuxdeck-admin@.service /etc/systemd/system/tuxdeck-admin-restore.service
 rm -rf /opt/tuxdeck /etc/tuxdeck /var/lib/tuxdeck-alerts /var/lib/tuxdeck-history /var/lib/tuxdeck-admin

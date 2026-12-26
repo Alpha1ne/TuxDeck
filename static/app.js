@@ -14,7 +14,7 @@ const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
 const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
 const TITLES = { overview: "Overview", services: "Services", security: "Security", tools: "Tools and services",
-  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
+  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", files: "Files", disk: "Disk", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
 const history = { cpu: [], ram: [], disk: [], in: [], out: [], load: [] };
 const percent = (v) => `${Math.round(v)}%`;
 const rate = (v) => `${bytes(v)}/s`;
@@ -563,6 +563,178 @@ $("srv-form").addEventListener("submit", (event) => {
 $("srv-refresh").addEventListener("click", checkServers);
 setInterval(() => { if (!$("view-servers").hidden && !$("dash").hidden) checkServers(); }, 60000);
 
+// ---- Files and Disk pages. Everything goes through the bridge, so it all happens as the logged-in user.
+const fsMessage = (op, fields) => sendAdmin({ fs: { op, ...fields } });
+let fsPath = "", duPath = "", fsHome = "", transfers = {}, uploadQueue = [], fsAsk = null;
+const joinPath = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
+const parentOf = (path) => path.replace(/\/[^/]*$/, "") || "/";
+
+function crumbs(box, path, go) {
+  const parts = path.split("/").filter(Boolean);
+  const items = [["/", "/"]].concat(parts.map((p, i) => [p, "/" + parts.slice(0, i + 1).join("/")]));
+  box.replaceChildren(...items.flatMap(([label, target], i) => {
+    const link = element("button", label, "crumb");
+    link.type = "button";
+    link.addEventListener("click", () => go(target));
+    return i ? [element("span", "›", "muted"), link] : [link];
+  }));
+}
+
+let fsHomeAsk = false;
+function goFiles(path) { fsHomeAsk = !path; set("fs-note", ""); fsMessage("list", path ? { path } : {}); }
+function showFiles(reply) {
+  fsPath = reply.path;
+  if (fsHomeAsk) { fsHome = reply.path; fsHomeAsk = false; }
+  crumbs($("fs-crumbs"), fsPath, goFiles);
+  set("fs-note", reply.truncated ? "Only the first 2000 items are shown." : "");
+  fillTable("fs-list", reply.entries.map((e) => {
+    const full = joinPath(fsPath, e.name);
+    let name;
+    if (e.type === "dir") {
+      name = element("button", `${e.name}/`, "link-button");
+      name.type = "button";
+      name.addEventListener("click", () => goFiles(full));
+    } else name = element("span", e.name + (e.link ? " (link)" : ""));
+    const box = element("span", undefined, "row-actions");
+    if (e.type === "file" || (e.type === "link")) {
+      const get = element("button", "Download", "small");
+      get.type = "button";
+      get.addEventListener("click", () => startDownload(full));
+      box.append(get);
+    }
+    const rename = element("button", "Rename", "small");
+    rename.type = "button";
+    rename.addEventListener("click", () => askFs("rename", full, e.name));
+    const remove = element("button", "Delete", "small danger");
+    remove.type = "button";
+    remove.addEventListener("click", () => askFs("delete", full, e.name));
+    box.append(rename, remove);
+    return [name, e.type === "dir" ? "-" : bytes(e.size), when(e.time), e.owner, e.mode, box];
+  }), "This folder is empty");
+}
+
+function askFs(kind, path, name) {
+  fsAsk = { kind, path, name };
+  set("fs-title", kind === "mkdir" ? "New folder" : kind === "rename" ? `Rename ${name}` : `Delete ${name}?`);
+  set("fs-text", kind === "delete" ? "It will be removed for good. Only files and empty folders can be deleted here." : kind === "mkdir" ? `Inside ${fsPath}` : "");
+  const input = $("fs-input");
+  input.hidden = kind === "delete";
+  input.value = kind === "rename" ? name : "";
+  set("fs-error", "");
+  $("fs-confirm").className = kind === "delete" ? "danger" : "";
+  $("fs-confirm").textContent = kind === "delete" ? "Delete" : "OK";
+  $("fs-dialog").showModal();
+  if (!input.hidden) input.focus();
+}
+$("fs-cancel").addEventListener("click", () => $("fs-dialog").close());
+$("fs-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!fsAsk) return;
+  const { kind, path } = fsAsk, name = $("fs-input").value.trim();
+  if (kind !== "delete" && (!name || name.includes("/"))) { set("fs-error", "Use a name without slashes."); return; }
+  if (kind === "mkdir") fsMessage("mkdir", { path: fsPath, name });
+  else if (kind === "rename") fsMessage("rename", { path, name });
+  else fsMessage("delete", { path });
+});
+
+function startDownload(path) {
+  const id = "d" + Math.random().toString(36).slice(2, 8);
+  transfers[id] = { parts: [], name: path.split("/").pop() };
+  set("fs-note", `Downloading ${transfers[id].name}...`);
+  fsMessage("get", { path, id });
+}
+function onChunk(c) {
+  const t = transfers[c.id];
+  if (!t) return;
+  const raw = atob(c.data), bin = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  t.parts.push(bin);
+  if (c.size) set("fs-note", `Downloading ${t.name}: ${Math.min(100, Math.round(t.parts.reduce((a, p) => a + p.length, 0) / c.size * 100))}%`);
+  if (!c.last) return;
+  const link = element("a");
+  link.href = URL.createObjectURL(new Blob(t.parts, { type: "application/octet-stream" }));
+  link.download = t.name;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  delete transfers[c.id];
+  set("fs-note", `Downloaded ${t.name}.`);
+}
+
+const PIECE = 36 * 1024;
+function startUpload(file) {
+  if (file.size > 25 * 1024 * 1024) { set("fs-note", `${file.name} is over 25 MB, which is the most that can be uploaded here.`); return; }
+  const id = "u" + Math.random().toString(36).slice(2, 8);
+  transfers[id] = { up: true, file, dir: fsPath, next: 0, acked: 0, pieces: Math.max(1, Math.ceil(file.size / PIECE)) };
+  sendPieces(id);
+}
+async function sendPieces(id) {
+  const t = transfers[id];
+  if (!t || t.busy) return;
+  t.busy = true;
+  while (transfers[id] && t.next < t.pieces && t.next - t.acked < 4) {
+    const seq = t.next++;
+    const buffer = new Uint8Array(await t.file.slice(seq * PIECE, (seq + 1) * PIECE).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < buffer.length; i += 8192) text += String.fromCharCode(...buffer.subarray(i, i + 8192));
+    fsMessage("put", { id, dir: t.dir, name: t.file.name, seq, last: seq === t.pieces - 1, data: btoa(text), overwrite: !!t.overwrite });
+  }
+  t.busy = false;
+}
+function onAck(a) {
+  const t = transfers[a.id];
+  if (!t) return;
+  t.acked = a.seq + 1;
+  set("fs-note", `Uploading ${t.file.name}: ${Math.round(t.acked / t.pieces * 100)}%`);
+  if (a.done) { delete transfers[a.id]; set("fs-note", `Uploaded ${t.file.name}.`); if (fsPath === a.path) goFiles(fsPath); return; }
+  sendPieces(a.id);
+}
+
+function onFiles(r) {
+  if (r.error) {
+    delete transfers[r.id];
+    if ($("fs-dialog").open) set("fs-error", r.error); else set("fs-note", r.error);
+    set("du-note", r.op === "du" ? r.error : $("du-note").textContent);
+    return;
+  }
+  if (r.op === "list") showFiles(r);
+  else if (r.op === "du") showDisk(r);
+  else if (r.op === "chunk") onChunk(r);
+  else if (r.op === "put") onAck(r);
+  else if (r.op === "changed") { if ($("fs-dialog").open) $("fs-dialog").close(); goFiles(r.path); }
+}
+$("fs-up").addEventListener("click", () => goFiles(parentOf(fsPath)));
+$("fs-home").addEventListener("click", () => goFiles(fsHome));
+$("fs-refresh").addEventListener("click", () => goFiles(fsPath));
+$("fs-mkdir").addEventListener("click", () => askFs("mkdir", fsPath, ""));
+$("fs-upload").addEventListener("click", () => $("fs-pick").click());
+$("fs-pick").addEventListener("change", (event) => { for (const f of event.target.files) startUpload(f); event.target.value = ""; });
+
+function goDisk(path) { set("du-note", "Measuring... large folders can take up to 10 seconds."); duPath = path; fsMessage("du", { path }); }
+function showDisk(r) {
+  duPath = r.path;
+  crumbs($("du-crumbs"), duPath, goDisk);
+  set("du-size", bytes(r.disk.total));
+  set("du-free", bytes(r.disk.free));
+  set("du-total", bytes(r.total));
+  set("du-note", r.partial ? "Measuring took too long, so the biggest folders may be larger than shown (marked with ~)." : "");
+  const top = Math.max(1, ...r.entries.map((e) => e.size));
+  $("du-list").replaceChildren(...(r.entries.length ? r.entries.map((e) => {
+    const row = element("div", undefined, "bar-row");
+    const label = e.type === "dir" ? element("button", `${e.name}/`, "link-button") : element("span", e.type === "mount" ? `${e.name}/ (other disk)` : e.name);
+    if (e.type === "dir") { label.type = "button"; label.addEventListener("click", () => goDisk(joinPath(duPath, e.name))); }
+    const bar = element("span", undefined, "bar"), fill = element("span");
+    fill.style.width = `${Math.max(1, e.size / top * 100)}%`;
+    bar.append(fill);
+    const share = r.total ? `${Math.round(e.size / r.total * 100)}%` : "";
+    row.append(label, bar, element("span", `${e.partial ? "~" : ""}${bytes(e.size)}`, "num"), element("span", share, "muted num"));
+    return row;
+  }) : [element("p", "Nothing here.", "muted")]));
+}
+$("du-up").addEventListener("click", () => goDisk(parentOf(duPath)));
+$("du-root").addEventListener("click", () => goDisk("/"));
+$("du-home").addEventListener("click", () => goDisk(fsHome || "/"));
+$("du-refresh").addEventListener("click", () => goDisk(duPath));
+
 function showAdmin(reply) {
   if (reply.action === "rules") { showFirewall(reply); return; }
   if (["start", "stop", "restart"].includes(reply.action)) { serviceReply(reply); return; }
@@ -858,6 +1030,8 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
     if (button.dataset.view === "security" || button.dataset.view === "services") sendAdmin({ admin: "status" });
     if (button.dataset.view === "firewall") sendAdmin({ admin: "rules" });
     if (button.dataset.view === "servers") checkServers();
+    if (button.dataset.view === "files" && !fsPath) goFiles("");
+    if (button.dataset.view === "disk" && !duPath) goDisk(fsHome || "/");
     $("views").scrollTop = 0;
     if (button.dataset.view !== "security" && secDays !== 1) setRange(1);
     drawCharts();
@@ -913,6 +1087,7 @@ $("login").addEventListener("submit", (event) => {
     }
     if (reading.admin) { showAdmin(reading.admin); return; }
     if (reading.probe) { showServers(reading.probe); return; }
+    if (reading.files) { onFiles(reading.files); return; }
     if (reading.idle) { idled = true; return; }
     if (reading.history) { showHistory(reading.history); return; }
     update(reading);

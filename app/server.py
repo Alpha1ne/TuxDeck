@@ -1,6 +1,7 @@
 """Web server: passes the login to the PAM helper, then relays the bridge."""
 import asyncio
 import contextlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -9,11 +10,11 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import geo
+from . import geo, metrics
 
 BASE = Path(__file__).resolve().parent.parent
 HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
@@ -27,9 +28,11 @@ MAX_SESSIONS = 48          # logged-in sessions in all (the login socket allows 
 MAX_USER_SESSIONS = 6      # logged-in sessions for one account
 LOGIN_SLOTS = 12           # logins being checked at the same moment
 FIRST_MESSAGE_SECONDS = 10
+METRICS_TOKEN_FILE = os.environ.get("TUXDECK_METRICS_TOKEN", "/etc/tuxdeck/metrics.token")  # no file: /metrics is off
 PING = '{"ping":1}'        # sent by the page while someone is using it
 
 log = logging.getLogger("uvicorn.error")
+metric_failures = {}       # address -> times of recent wrong /metrics tokens
 failures = {}              # address -> times of recent failed logins
 name_failures = {}         # typed username -> times of recent failed logins
 open_sockets = {}          # address -> number of open sockets
@@ -56,6 +59,24 @@ async def security_headers(request, call_next):
 @app.get("/")
 def index():
     return FileResponse(BASE / "static" / "index.html")
+
+
+@app.get("/metrics")
+def prometheus(request: Request):
+    """Numbers for Prometheus. Off (404) until a token exists; then only with `Authorization: Bearer <token>`."""
+    token = metrics.read_token(METRICS_TOKEN_FILE)
+    if token is None:
+        return PlainTextResponse("Not found", status_code=404)
+    key = address_key(request.client.host if request.client else "?")
+    if recent(metric_failures, key) >= MAX_FAILURES:
+        return PlainTextResponse("Too many wrong tokens. Try again later.", status_code=429)
+    given = request.headers.get("authorization", "")
+    if not (given.startswith("Bearer ") and hmac.compare_digest(given[7:].strip().encode(), token.encode())):
+        metric_failures.setdefault(key, []).append(time.monotonic())
+        prune(metric_failures)
+        return PlainTextResponse("Unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"})
+    return PlainTextResponse(metrics.render({"tuxdeck_dashboard_sessions": ("Logged-in dashboard sessions.", sum(sessions.values()))}),
+                             media_type="text/plain; version=0.0.4")
 
 
 def idle_seconds():
@@ -293,8 +314,9 @@ async def serve_dashboard(ws):
         while True:
             message = await ws.receive_text()  # e.g. {"range": 7}; the bridge checks it
             last_active = time.monotonic()  # the page only sends messages while someone is using it
-            # Most requests are tiny. The server list for the Servers page is longer (up to 20 entries).
-            limit_here = 2500 if message.startswith('{"probe"') else 200
+            # Most requests are tiny. The server list is longer, file requests carry paths, and an upload piece is about 48 KB.
+            limit_here = (70000 if message.startswith('{"fs":{"op":"put"') else 9000 if message.startswith('{"fs"')
+                          else 2500 if message.startswith('{"probe"') else 200)
             if message != PING and len(message) <= limit_here and "\n" not in message:
                 if message.startswith('{"admin"'):
                     await relay_admin(ws, message)
