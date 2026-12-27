@@ -442,10 +442,10 @@ button.crumb:hover, button.link-button:hover { text-decoration: underline; }
 #al-services .tag button { padding: 0 0.5em; border-radius: 99px; line-height: 1.4; }
 
 /* Servers: live numbers */
-.mini { display: inline-block; width: 4.2em; height: 0.5em; border-radius: 99px; background: rgba(120, 150, 200, 0.18); vertical-align: middle; margin-right: 0.5em; overflow: hidden; }
-.mini i { display: block; height: 100%; border-radius: 99px; background: var(--ok, #35d08a); }
-.mini.warn i { background: var(--warn); }
-.mini.bad i { background: var(--bad); }
+.cellbar { display: inline-block; width: 4.2em; height: 0.5em; border-radius: 99px; background: rgba(120, 150, 200, 0.18); vertical-align: middle; margin-right: 0.5em; overflow: hidden; }
+.cellbar i { display: block; height: 100%; border-radius: 99px; background: var(--ok, #35d08a); }
+.cellbar.warn i { background: var(--warn); }
+.cellbar.bad i { background: var(--bad); }
 #srv-dialog { width: min(32em, calc(100vw - 2em)); }
 #srv-dialog input[type=password] { width: 100%; box-sizing: border-box; }
 .fingerprint { display: block; word-break: break-all; padding: 0.5em 0.7em; border-radius: 0.7em; background: rgba(8, 16, 32, 0.7); margin: 0.4em 0; }
@@ -454,3 +454,63 @@ button.crumb:hover, button.link-button:hover { text-decoration: underline; }
 /* Seventeen sidebar items: tighten them on short screens so Log out stays in view */
 @media (min-width: 801px) and (max-height: 860px) { nav { gap: 0.1em; } nav button { padding: 0.42em 0.8em; } }
 #lq-results .line { grid-template-columns: 12.5em 5.5em 10em 1fr; }
+
+/* Processes */
+#pr-table th { white-space: nowrap; }
+#pr-table td { white-space: nowrap; }
+#pr-table td:first-child { font-weight: 600; }
+#pr-table .sort { background: transparent; border: 0; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+#pr-table .sort:hover, #pr-table .sort.on { color: var(--accent); }
+#pr-table .sort.on::after { content: " \25BC"; font-size: 0.7em; }
+#pr-table .sort.on.up::after { content: " \25B2"; }
+#pr-form select { background: rgba(8, 16, 32, 0.7); color: var(--ink); border: 1px solid var(--line); border-radius: 99px; padding: 0.35em 0.9em; font: inherit; }
+#pr-form .check { display: inline-flex; gap: 0.4em; align-items: center; }
+#pr-dialog { width: min(34em, calc(100vw - 2em)); }
+#pr-dialog h4 { margin: 1em 0 0.3em; }
+button.danger, #pr-dialog button.danger { color: #ff9aa5; border-color: rgba(255, 93, 108, 0.5); }
+#pr-d-nice { width: 6em; }
+#pr-form input[type=checkbox], .log-form input[type=checkbox] { min-width: 0; padding: 0; width: auto; }
+
+/* ---- Light theme (html.light). The 3D stages, log consoles and the terminal stay dark, like screens inside a light page. ---- */
+html.light { color-scheme: light; --bg: #eef3fa; --ink: #14213a; --soft: #2c4468; --muted: #586b89; --line: rgba(40, 80, 150, 0.2);
+  --card: linear-gradient(160deg, #ffffff, #f3f7fd); --accent: #0a74b5; --ok: #0d8f60; --warn: #a45f00; --bad: #cf2338; --violet: #6644d1; }
+html.light * { scrollbar-color: #a9bcd8 transparent; }
+html.light body { background: radial-gradient(ellipse at 50% 12%, #ffffff 0%, #eaf1fb 55%, #dde8f6 100%); }
+html.light body::before { background-image: linear-gradient(rgba(40, 90, 170, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(40, 90, 170, 0.06) 1px, transparent 1px); }
+html.light ::selection { background: rgba(10, 116, 181, 0.25); color: inherit; }
+html.light h2 { color: #3a5a8c; }
+html.light .logo { border-color: rgba(40, 80, 150, 0.3); }
+html.light input, html.light button, html.light select { background: #ffffff; border-color: rgba(40, 80, 150, 0.3); color: var(--ink); }
+html.light button:hover:not(:disabled), html.light .chips button:hover:not(:disabled) { border-color: rgba(10, 116, 181, 0.6); }
+html.light nav { background: rgba(255, 255, 255, 0.82); }
+html.light nav button { background: transparent; border-color: transparent; color: #4a6288; }
+html.light nav button:hover { color: #0b2a55; background: rgba(40, 110, 210, 0.1); }
+html.light nav button.on { color: #fff; background: linear-gradient(135deg, #2563d9, #4a4fe0); }
+html.light header { background: rgba(255, 255, 255, 0.7); }
+html.light .chip-btn { background: transparent; color: #3f5a85; }
+html.light .chip-btn:hover, html.light .chip-btn[aria-pressed="true"] { color: #0b2a55; border-color: rgba(10, 116, 181, 0.55); background: rgba(10, 116, 181, 0.08); }
+html.light .panel, html.light .kpi { box-shadow: 0 10px 26px rgba(30, 60, 110, 0.1), inset 0 1px 0 #fff; }
+html.light .kpi-label { color: #4a6288; }
+html.light .badge.inactive { color: #5d7390; }
+html.light th { background: #e4ecf8; color: #4a6288; }
+html.light .compact th { background: none; }
+html.light td { background: rgba(40, 100, 190, 0.06); }
+html.light tbody tr:hover td { background: rgba(40, 110, 210, 0.16); }
+html.light td code, html.light code { color: #1f4f8a; }
+html.light dialog { background: #ffffff; color: var(--ink); }
+html.light dialog::backdrop { background: rgba(20, 40, 80, 0.45); }
+html.light .chips button.on { color: #fff; }
+html.light button.danger, html.light #pr-dialog button.danger { color: #b3182c; background: rgba(207, 35, 56, 0.08); border-color: rgba(207, 35, 56, 0.5); }
+html.light .cellbar { background: rgba(40, 90, 160, 0.16); }
+html.light .fingerprint, html.light #tf-dialog input:not([type=checkbox]) { background: #f1f5fb; color: var(--ink); }
+html.light .inline-form input, html.light .log-form select, html.light #pr-form select, html.light .al-disk input { background: #fff; color: var(--ink); }
+html.light #tf-banner, html.light #idle-banner { background: rgba(255, 255, 255, 0.97); box-shadow: 0 10px 30px rgba(30, 60, 110, 0.22); }
+/* dark islands: these keep the dark look and its colours */
+html.light .logs, html.light #lq-results, html.light #term-box, html.light #logs.logs {
+  color-scheme: dark; --ink: #e6efff; --soft: #b9d2f5; --muted: #7f93b3; --line: rgba(95, 160, 255, 0.16);
+  --accent: #35c8ff; --ok: #4ee6a8; --warn: #ffb84d; --bad: #ff5d6c; color: var(--ink); }
+html.light .stage { background: radial-gradient(closest-side at 50% 58%, rgba(70, 140, 235, 0.22), transparent), linear-gradient(180deg, #ffffff, #e3ecf9); }
+html.light .stage .chip-btn, html.light .stage button { background: rgba(255, 255, 255, 0.85); }
+#logs.logs, #lq-results { background-color: #050c18; }  /* the scanline overlay above replaces the gradient, so the dark colour is set here */
+html.light .donut { background-color: #dbe6f5; }
+html.light .donut::before { background: #ffffff; }

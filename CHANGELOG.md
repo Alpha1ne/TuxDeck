@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0
+- New **Processes** page: every process with CPU, memory, priority, threads and age, sortable and filterable (name, number, user, kernel threads), refreshed every 3 seconds.
+  Only the short program name is shown, never arguments, because those can contain passwords
+- Administrators can **end** (TERM, KILL), **pause/resume** (STOP, CONT) or change the **priority** (nice -20 to 19) of a process. The helper re-checks the process
+  number, start time and name first, so a reused number is never hit, and refuses TuxDeck itself, SSH, networking, systemd, dbus, init and kernel threads
+- **Light theme**: the *Theme* button cycles Auto (follows your device), Light and Dark and remembers the choice. The server rack, terminal and log consoles stay dark
+- **Install as an app**: web manifest, icons and a small service worker. Browsers offer *Install* on a trusted HTTPS address (for example the DuckDNS one from `tuxdeck-https`).
+  Offline, only the page shell opens; no live data is ever cached
+- The 3D server rack and resource towers now have a light look on the light theme (pale floor, soft shadows)
+- Fixed: the "Security, last 24 hours" tiles on Overview were squashed because two styles shared the class name `mini`; the CPU bars now use `cellbar`
+
 ## 0.21.0
 - **Log search** on the Logs page: words (all must appear, `-word` leaves lines out), level, service and time range (1 hour to 30 days),
   matches highlighted, Download CSV. It searches as the logged-in user, so it shows only what that account may read. The live list stays below

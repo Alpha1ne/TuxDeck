@@ -4,11 +4,12 @@
 systemd starts this as root for each connection to /run/tuxdeck-admin.sock. Only the TuxDeck web service
 (user `tuxdeck`) can open that socket. It reads ONE JSON line and answers with ONE JSON line:
 
-    {"action": "status" | "rules" | "ban" | "unban" | "start" | "stop" | "restart" | "alerts" | "alerts_set" | "alerts_test" | "alerts_check" | "integrity_scan" | "integrity_accept", "unit": "name.service", "user": "<logged-in user>", "ip": "<address>", "client": "<browser address>"}
+    {"action": "status" | "rules" | "ban" | "unban" | "start" | "stop" | "restart" | "alerts" | "alerts_set" | "alerts_test" | "alerts_check" | "integrity_scan" | "integrity_accept" | "proc_signal" | "proc_nice", "unit": "name.service", "user": "<logged-in user>", "ip": "<address>", "client": "<browser address>"}
 
 start, stop and restart act on one systemd service, never on TuxDeck itself or on services whose loss would lock
 the server (ssh, networking, dbus, systemd, login). The alert actions read or change only the watched services, disk limit and alert types in /etc/tuxdeck/alerts.conf (never the tokens),
-send a test message, or start the alert check; the integrity actions start the file check unit. It does nothing else. It cannot run a command, read a file or open a shell for the caller. Every address is
+send a test message, or start the alert check; the integrity actions start the file check unit; the process actions send one of five signals to, or change the priority of, one
+process that is still the one that was listed (same start time and name) and does not belong to a protected service, pid 1, a kernel thread or this helper. It does nothing else. It cannot run a command, read a file or open a shell for the caller. Every address is
 parsed with the `ipaddress` module before any command is built, commands are run without a shell, and the
 user must be an administrator (group sudo, admin or wheel) who is also allowed to log in to TuxDeck.
 `admin.py restore` re-applies saved blocks after a reboot. Standard library only.
@@ -20,6 +21,7 @@ import pwd
 import grp
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -38,6 +40,10 @@ UNIT = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}\.service$")
 SERVICE_ACTIONS = ("start", "stop", "restart")
 ALERT_ACTIONS = ("alerts", "alerts_set", "alerts_test", "alerts_check")
 INTEGRITY_ACTIONS = ("integrity_scan", "integrity_accept")
+PROC_ACTIONS = ("proc_signal", "proc_nice")
+SIGNALS = {"TERM": signal.SIGTERM, "KILL": signal.SIGKILL, "STOP": signal.SIGSTOP, "CONT": signal.SIGCONT, "HUP": signal.SIGHUP}
+PROCS_FILE = os.environ.get("TUXDECK_PROCS_MODULE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "procs.py"))
+PROC_ROOT = "/proc"
 ALERTS_FILE = os.environ.get("TUXDECK_ALERTS_MODULE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "alerts.py"))
 RULE = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
 # Services the dashboard will not touch: its own, remote access, networking and the parts of systemd.
@@ -354,9 +360,123 @@ def integrity_action(action, user):
     return {"ok": True, "can": True, "started": True}
 
 
+def load_procs():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tuxdeck_procs_check", PROCS_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def unit_of(pid):
+    """The systemd service a process belongs to ("" if none), from its control group."""
+    try:
+        with open(f"{PROC_ROOT}/{pid}/cgroup") as handle:
+            text = handle.read()
+    except OSError:
+        return ""
+    for part in text.strip().splitlines()[-1].split("/") if text.strip() else []:
+        if part.endswith(".service"):
+            return part
+    return ""
+
+
+def ancestors(procs, pid):
+    """pid and the processes above it (this helper's own chain must never be signalled)."""
+    seen = set()
+    while pid and pid not in seen:
+        seen.add(pid)
+        info = procs.read_stat(pid, PROC_ROOT)
+        pid = info["ppid"] if info else 0
+    return seen
+
+
+def check_process(target):
+    """The process the dashboard meant, or an AdminError. It must still be the same process that was listed (same start
+    time and name, so a reused pid is refused), and not one whose loss would hurt the server or TuxDeck itself."""
+    if not isinstance(target, dict):
+        raise AdminError("Unknown request.")
+    pid, start, name = target.get("pid"), target.get("start"), target.get("name")
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (pid, start)) or not isinstance(name, str):
+        raise AdminError("Unknown request.")
+    if not 1 <= pid <= 4194304:
+        raise AdminError("That is not a process number.")
+    procs = load_procs()
+    info = procs.read_stat(pid, PROC_ROOT)
+    if info is None:
+        raise AdminError("That process has already ended.")
+    if info["start"] != start or info["comm"] != procs.clean(name, 15):
+        raise AdminError("That process has changed since the list was drawn. Refresh the list and try again.")
+    if pid == 1 or pid == 2 or info["ppid"] == 2:
+        raise AdminError("System and kernel processes cannot be changed here.")
+    if pid in ancestors(procs, os.getpid()):
+        raise AdminError("That is part of the dashboard's own helper.")
+    unit = unit_of(pid)
+    if unit and PROTECTED.match(unit[:-len(".service")]):
+        raise AdminError(f"{name} belongs to {unit}, which is protected. Use the terminal if you really need to change it.")
+    return pid, info, procs
+
+
+def send_signal(pid, signum, start, procs):
+    """Signal a process through a handle (pidfd) when the kernel has one: the handle names that exact process, so even if the
+    number is reused between the check and the signal, the new owner of the number is never hit. The start time is checked
+    again after the handle is open. Older kernels fall back to a plain kill."""
+    opener, sender = getattr(os, "pidfd_open", None), getattr(signal, "pidfd_send_signal", None)
+    if opener is None or sender is None:
+        os.kill(pid, signum)
+        return
+    try:
+        fd = opener(pid)
+    except OSError as error:
+        if isinstance(error, ProcessLookupError):
+            raise
+        os.kill(pid, signum)  # no pidfd support here (old kernel or a restricted sandbox)
+        return
+    try:
+        now = procs.read_stat(pid, PROC_ROOT)
+        if now is None or now["start"] != start:
+            raise ProcessLookupError(pid)
+        sender(fd, signum)
+    finally:
+        os.close(fd)
+
+
+def process_action(action, request, user):
+    pid, info, procs = check_process(request.get("target"))
+    target = request["target"]
+    if action == "proc_signal":
+        sig = target.get("signal")
+        if sig not in SIGNALS:
+            raise AdminError("Unknown signal.")
+        try:
+            send_signal(pid, SIGNALS[sig], info["start"], procs)
+        except ProcessLookupError:
+            raise AdminError("That process has already ended.") from None
+        except PermissionError:
+            raise AdminError("The system refused that.") from None
+        log(f"signal {sig} to {info['comm']} (pid {pid}) for {user}")
+        return {"ok": True, "can": True, "proc": {"pid": pid, "action": "signal", "signal": sig}}
+    nice = target.get("nice")
+    if isinstance(nice, bool) or not isinstance(nice, int) or not -20 <= nice <= 19:
+        raise AdminError("Priority is a whole number from -20 (most urgent) to 19 (least).")
+    try:
+        threads = [int(t) for t in os.listdir(f"{PROC_ROOT}/{pid}/task") if t.isdigit()]
+    except OSError:
+        raise AdminError("That process has already ended.") from None
+    try:
+        for tid in threads or [pid]:
+            os.setpriority(os.PRIO_PROCESS, tid, nice)
+    except ProcessLookupError:
+        pass  # a thread ended while we worked
+    except PermissionError:
+        raise AdminError("The system refused that.") from None
+    log(f"renice {info['comm']} (pid {pid}) to {nice} for {user}")
+    return {"ok": True, "can": True, "proc": {"pid": pid, "action": "nice", "nice": nice}}
+
+
 def handle(request, now=None):
     action, user = request.get("action"), request.get("user")
-    if action not in ("status", "ban", "unban", "rules") + SERVICE_ACTIONS + ALERT_ACTIONS + INTEGRITY_ACTIONS:
+    if action not in ("status", "ban", "unban", "rules") + SERVICE_ACTIONS + ALERT_ACTIONS + INTEGRITY_ACTIONS + PROC_ACTIONS:
         raise AdminError("Unknown request.")
     if not is_admin(user):
         return {"ok": True, "can": False,
@@ -367,6 +487,8 @@ def handle(request, now=None):
         return alerts_action(action, request, user)
     if action in INTEGRITY_ACTIONS:
         return integrity_action(action, user)
+    if action in PROC_ACTIONS:
+        return process_action(action, request, user)
     if action in SERVICE_ACTIONS:
         return control_service(action, clean_unit(request.get("unit")), user)
     bans = load()

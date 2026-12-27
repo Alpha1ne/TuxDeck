@@ -14,7 +14,7 @@ const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
 const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
 const TITLES = { overview: "Overview", services: "Services", security: "Security", tools: "Tools and services",
-  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", files: "Files", alerts: "Alerts", disk: "Disk", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
+  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", files: "Files", procs: "Processes", alerts: "Alerts", disk: "Disk", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
 const history = { cpu: [], ram: [], disk: [], in: [], out: [], load: [] };
 const percent = (v) => `${Math.round(v)}%`;
 const rate = (v) => `${bytes(v)}/s`;
@@ -537,7 +537,7 @@ function checkServers() {
 const METRIC_PROBLEMS = { token: "Token refused", off: "Live data is off there", limited: "Too many tries there", certificate: "Certificate not trusted", failed: "No answer" };
 function meter(value) {
   if (typeof value !== "number") return "-";
-  const box = element("span", undefined, "nowrap"), bar = element("span", undefined, value >= 90 ? "mini bad" : value >= 75 ? "mini warn" : "mini");
+  const box = element("span", undefined, "nowrap"), bar = element("span", undefined, value >= 90 ? "cellbar bad" : value >= 75 ? "cellbar warn" : "cellbar");
   const fill = element("i"); fill.style.width = `${Math.max(0, Math.min(100, value))}%`; bar.append(fill);
   box.append(bar, `${Math.round(value)}%`); return box;
 }
@@ -782,6 +782,7 @@ $("du-refresh").addEventListener("click", () => goDisk(duPath));
 
 function showAdmin(reply) {
   if (reply.action === "rules") { showFirewall(reply); return; }
+  if (reply.action === "proc_signal" || reply.action === "proc_nice") { procReply(reply); return; }
   if (typeof reply.action === "string" && reply.action.startsWith("alerts")) { showAlerts(reply); return; }
   if (reply.action === "integrity_scan" || reply.action === "integrity_accept") { integrityReply(reply); return; }
   if (["start", "stop", "restart"].includes(reply.action)) { serviceReply(reply); return; }
@@ -798,6 +799,7 @@ function showAdmin(reply) {
   if (security) showSecurity();
   showServices();
   showIntegrity();  // its buttons depend on whether this account may use the helper
+  if (procResult) showProcs(procResult, true);
 }
 function openBan(ip) {
   $("ban-ip").textContent = ip;
@@ -998,6 +1000,93 @@ $("lq-csv").addEventListener("click", () => {
   link.download = `tuxdeck-${String(data.host || "server").replace(/[^\w.-]/g, "_")}-logs-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.append(link); link.click(); link.remove();
 });
+
+// ---- Processes page: the bridge lists them (as you), the root helper ends or renices them (administrators only)
+let procSort = "cpu", procDesc = true, procAsked = 0, procShown = 0, procPaused = false, procTarget = null, procLast = 0, procUsers = "", procTimer = 0;
+function askProcs() {
+  if ($("view-procs").hidden || $("dash").hidden || procPaused || document.hidden) return;
+  procAsked += 1; procLast = Date.now();
+  sendAdmin({ procs: { id: procAsked, sort: procSort, desc: procDesc, q: $("pr-q").value.trim(), user: $("pr-user").value, kernel: $("pr-kernel").checked, limit: 150 } });
+}
+function age(seconds) {
+  if (seconds < 90) return `${Math.max(0, Math.round(seconds))} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  if (seconds < 172800) return `${Math.round(seconds / 3600)} h`;
+  return `${Math.round(seconds / 86400)} d`;
+}
+let procResult = null;
+function showProcs(result, again) {
+  if (!result || (!again && result.id < procShown)) return;
+  procShown = Math.max(procShown, result.id); procResult = result;
+  const users = result.users.join(",");
+  if (users !== procUsers) {  // keep the chosen user while the list of users changes
+    procUsers = users; const keep = $("pr-user").value;
+    $("pr-user").replaceChildren(...["", ...result.users].map((u) => { const o = element("option", u || "All users"); o.value = u; return o; }));
+    $("pr-user").value = result.users.includes(keep) ? keep : "";
+  }
+  set("pr-count", `${result.rows.length} of ${result.shown} shown (${result.total} running)`);
+  fillTable("pr-list", result.rows.map((r) => {
+    const name = element("span", r.name);
+    if (r.state === "T") name.append(" ", badge("paused", "exited"));
+    if (r.state === "Z") name.append(" ", badge("zombie", "failed"));
+    const manage = element("button", "Manage", "small");
+    manage.type = "button"; manage.disabled = !admin.can || r.kernel;
+    manage.title = r.kernel ? "Kernel threads cannot be changed." : admin.can ? "" : "Needs an account in the sudo group that may log in to TuxDeck.";
+    manage.addEventListener("click", () => openProc(r));
+    return [name, String(r.pid), r.user, procCpu(r.cpu), `${bytes(r.rss)} (${r.mem}%)`,
+      String(r.nice), String(r.threads), age(result.time - r.since), manage];
+  }), "No matching processes");
+}
+function procCpu(cpu) {
+  const box = element("span", undefined, "nowrap"), bar = element("span", undefined, cpu >= 90 ? "cellbar bad" : cpu >= 60 ? "cellbar warn" : "cellbar");
+  const fill = element("i"); fill.style.width = `${Math.min(100, cpu)}%`; bar.append(fill);
+  box.append(bar, `${cpu.toFixed(1)}%`); return box;
+}
+function openProc(r) {
+  procTarget = r;
+  $("pr-d-title").textContent = r.name;
+  $("pr-d-info").textContent = `Process ${r.pid}, run by ${r.user}, priority ${r.nice}, ${r.threads} thread${r.threads === 1 ? "" : "s"}.`;
+  $("pr-d-nice").value = r.nice; $("pr-d-error").textContent = "";
+  for (const b of $("pr-dialog").querySelectorAll("button[data-signal], #pr-d-setnice")) b.disabled = false;
+  $("pr-dialog").showModal();
+}
+function sendProc(action, extra) {
+  const r = procTarget;
+  if (!r) return;
+  for (const b of $("pr-dialog").querySelectorAll("button[data-signal], #pr-d-setnice")) b.disabled = true;
+  $("pr-d-error").textContent = "";
+  sendAdmin({ admin: action, target: { pid: r.pid, start: r.start, name: r.name, ...extra } });
+}
+function procReply(reply) {
+  for (const b of $("pr-dialog").querySelectorAll("button[data-signal], #pr-d-setnice")) b.disabled = false;
+  if (!reply.ok || reply.error) { $("pr-d-error").textContent = reply.error || "That did not work."; return; }
+  const p = reply.proc || {}, name = procTarget ? procTarget.name : "the process";
+  $("pr-dialog").close();
+  set("pr-note", p.action === "nice" ? `Priority of ${name} is now ${p.nice}.`
+    : `${{ TERM: "Asked to end", KILL: "Force-killed", STOP: "Paused", CONT: "Continued" }[p.signal] || "Signalled"} ${name} (process ${p.pid}).`);
+  setTimeout(askProcs, 600);
+}
+for (const b of document.querySelectorAll("#pr-dialog button[data-signal]")) b.addEventListener("click", () => sendProc("proc_signal", { signal: b.dataset.signal }));
+$("pr-d-setnice").addEventListener("click", () => {
+  const nice = Number($("pr-d-nice").value);
+  if (!Number.isInteger(nice) || nice < -20 || nice > 19) { $("pr-d-error").textContent = "Use a whole number from -20 to 19."; return; }
+  sendProc("proc_nice", { nice });
+});
+$("pr-d-close").addEventListener("click", () => $("pr-dialog").close());
+for (const b of document.querySelectorAll("#pr-table .sort")) b.addEventListener("click", () => {
+  if (procSort === b.dataset.sort) procDesc = !procDesc; else { procSort = b.dataset.sort; procDesc = ["cpu", "mem"].includes(procSort); }
+  for (const x of document.querySelectorAll("#pr-table .sort")) { x.classList.toggle("on", x === b); x.classList.toggle("up", x === b && !procDesc); }
+  askProcs();
+});
+$("pr-form").addEventListener("submit", (event) => { event.preventDefault(); askProcs(); });
+$("pr-q").addEventListener("input", () => { clearTimeout(procTimer); procTimer = setTimeout(askProcs, 250); });
+$("pr-user").addEventListener("change", askProcs);
+$("pr-kernel").addEventListener("change", askProcs);
+$("pr-pause").addEventListener("click", () => {
+  procPaused = !procPaused; $("pr-pause").setAttribute("aria-pressed", String(procPaused)); $("pr-pause").textContent = procPaused ? "Resume" : "Pause";
+  if (!procPaused) askProcs();
+});
+setInterval(() => { if (Date.now() - procLast >= 2800) askProcs(); }, 1000);
 
 // ---- Security page: file integrity watch (the root scan writes a report; the page shows it)
 let integrity, acceptArmed = 0;
@@ -1233,6 +1322,7 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
     if (button.dataset.view === "security" || button.dataset.view === "services") sendAdmin({ admin: "status" });
     if (button.dataset.view === "firewall") sendAdmin({ admin: "rules" });
     if (button.dataset.view === "alerts") sendAdmin({ admin: "alerts" });
+    if (button.dataset.view === "procs") { procShown = 0; procAsked = Math.max(procAsked, 0); setTimeout(askProcs, 0); sendAdmin({ admin: "status" }); }
     if (button.dataset.view === "servers") checkServers();
     if (button.dataset.view === "files" && !fsPath) goFiles("");
     if (button.dataset.view === "disk" && !duPath) goDisk(fsHome || "/");
@@ -1310,6 +1400,7 @@ $("login").addEventListener("submit", (event) => {
     if (reading.admin) { showAdmin(reading.admin); return; }
     if (reading.probe) { showServers(reading.probe); return; }
     if (reading.logq) { showSearch(reading.logq); return; }
+    if (reading.proclist) { showProcs(reading.proclist); return; }
     if (reading.files) { onFiles(reading.files); return; }
     if (reading.idle) { idled = true; return; }
     if (reading.history) { showHistory(reading.history); return; }
@@ -1415,3 +1506,9 @@ if (matchMedia("(hover: hover)").matches) {
   $("login").addEventListener("submit", () => { password.type = "password"; peek.textContent = "Show"; });
   $("user").focus();
 })();
+
+// ---- Theme: Auto (follow the device), Light or Dark
+function showTheme() { $("theme-btn").textContent = `Theme: ${Theme.mode[0].toUpperCase()}${Theme.mode.slice(1)}`; }
+$("theme-btn").addEventListener("click", () => Theme.cycle());
+document.addEventListener("themechange", () => { showTheme(); if (typeof drawCharts === "function") drawCharts(); });
+showTheme();

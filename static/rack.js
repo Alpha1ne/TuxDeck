@@ -19,6 +19,10 @@ const Rack = (() => {
 
   let interval = 40, cost = 0, touched = 0, drawn = false, released = 0, turn = HOME, drag = null, hover = -1;
   let flip = false; // true while drawing the reflection in the floor
+  // On the light theme the floor is pale: shadows and tile lines turn dark-blue and glows are drawn normally, because "lighter" adds nothing to white.
+  let light = typeof Theme !== "undefined" && Theme.light;
+  window.addEventListener("themechange", () => { light = Theme.light; });
+  const GLOW = () => (light ? "source-over" : "lighter");
   let pointer = [0, 0], onScreen = true, W = 0, H = 0, ratio = 1, scale = 1, angle = turn, spin = 0, last = 0;
   let art = null, comps = [], composed = [], frame = 0, hostName = "", plateHost = null;
   const quads = [];
@@ -135,7 +139,8 @@ const Rack = (() => {
     pool.addColorStop(0, tint(worst, 0.32)); pool.addColorStop(0.5, tint(worst, 0.09)); pool.addColorStop(1, tint(worst, 0));
     g.fillStyle = pool; g.beginPath(); g.arc(0, 0, 330 * scale, 0, 7); g.fill();
     const shadow = g.createRadialGradient(0, 0, 0, 0, 0, 205 * scale);
-    shadow.addColorStop(0, "rgba(0,0,0,0.6)"); shadow.addColorStop(0.7, "rgba(0,0,0,0.3)"); shadow.addColorStop(1, "rgba(0,0,0,0)");
+    const dk = light ? "20,40,90" : "0,0,0", k = light ? 0.55 : 1;
+    shadow.addColorStop(0, `rgba(${dk},${0.6 * k})`); shadow.addColorStop(0.7, `rgba(${dk},${0.3 * k})`); shadow.addColorStop(1, `rgba(${dk},0)`);
     g.fillStyle = shadow; g.beginPath(); g.arc(0, 0, 205 * scale, 0, 7); g.fill();
     g.restore();
 
@@ -156,13 +161,13 @@ const Rack = (() => {
       }
     }
     [0.34, 0.22, 0.12, 0.05].forEach((alpha, i) => {
-      g.strokeStyle = `rgba(110,190,255,${alpha})`; g.lineWidth = scale; g.stroke(buckets[i]);
+      g.strokeStyle = light ? `rgba(50,100,170,${alpha * 1.25})` : `rgba(110,190,255,${alpha})`; g.lineWidth = scale; g.stroke(buckets[i]);
     });
 
     // a vented tile in front of the cabinet, where cool air comes up
     const tile = [[-214, -70], [-154, -70], [-154, -130], [-214, -130]].map(([x, z]) => project(x, FLOOR, z));
-    poly(tile, "rgba(8,18,30,0.8)", tint(worst, 0.45), 0.9);
-    g.globalCompositeOperation = "lighter";
+    poly(tile, light ? "rgba(205,220,240,0.95)" : "rgba(8,18,30,0.8)", tint(worst, 0.45), 0.9);
+    g.globalCompositeOperation = GLOW();
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 5; c++) {
         const [px, py, k] = project(-208 + c * 12, FLOOR, -76 - r * 12);
@@ -192,7 +197,7 @@ const Rack = (() => {
       line([a, b], "#070c13", 7.5);
       line([[a[0] - scale * 1.6, a[1]], [b[0] - scale * 1.6, b[1]]], "rgba(150,200,255,0.2)", 1);
       if (z < 0) { // the front posts carry a light strip that follows the cabinet's status
-        g.globalCompositeOperation = "lighter";
+        g.globalCompositeOperation = GLOW();
         line([a, b], tint(worst, 0.16), 8);
         g.globalCompositeOperation = "source-over";
         line([a, b], tint(worst, 0.9), 1.3);
@@ -219,7 +224,7 @@ const Rack = (() => {
         line([[a[0] + scale, a[1]], [b[0] + scale, b[1]]], "rgba(130,200,255,0.3)", 0.6);
       }
     }
-    g.globalCompositeOperation = "lighter"; // under-glow along the bottom edge
+    g.globalCompositeOperation = GLOW(); // under-glow along the bottom edge
     line([project(-136, -199, -103), project(136, -199, -103)], tint(worst, 0.28), 7);
     g.globalCompositeOperation = "source-over";
     line([project(-136, -199, -103), project(136, -199, -103)], tint(worst, 0.95), 1.5);
@@ -333,7 +338,7 @@ const Rack = (() => {
       g.strokeStyle = "rgba(255,255,255,0.18)"; g.lineWidth = 0.6 * scale; g.stroke();
       if (on) {
         const pulse = still ? 1 : 0.75 + 0.25 * Math.sin(last / 260);
-        g.globalCompositeOperation = "lighter";
+        g.globalCompositeOperation = GLOW();
         g.drawImage(RackArt.sprite(color), a[0] - w * 4, (a[1] + b[1]) / 2 - w * 4, w * 8, w * 8);
         g.globalAlpha = 0.5 * pulse; g.drawImage(RackArt.sprite(color), a[0] - w * 6, (a[1] + b[1]) / 2 - w * 6, w * 12, w * 12);
         g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
@@ -385,7 +390,7 @@ const Rack = (() => {
       fade.addColorStop(0, tint(worst, 0.5)); fade.addColorStop(1, tint(worst, 0));
       line([a, b], fade, 1.4);
     }
-    g.globalCompositeOperation = "lighter";
+    g.globalCompositeOperation = GLOW();
     line([project(-136, -199, -103), project(136, -199, -103)], tint(worst, 0.16), 6);
     g.globalCompositeOperation = "source-over";
     flip = false;

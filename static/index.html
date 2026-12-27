@@ -4,11 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#050d1c">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <title>TuxDeck</title>
 <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/static/vendor/xterm.css">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
 </head>
 <body>
 <form id="login">
@@ -41,6 +45,7 @@
     <div class="brand"><img class="logo" src="/static/logo.svg" alt="" width="34" height="34"><b>TuxDeck</b></div>
     <button data-view="overview" class="on" aria-current="page" title="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg><span class="lbl">Overview</span></button>
     <button data-view="services" title="Services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></svg><span class="lbl">Services</span><em id="badge-services"></em></button>
+    <button data-view="procs" title="Processes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 7h10v10H7zM10 10h4v4h-4z"/></svg><span class="lbl">Processes</span></button>
     <button data-view="security" title="Security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg><span class="lbl">Security</span><em id="badge-security"></em></button>
     <button data-view="tools" title="Tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg><span class="lbl">Tools</span><em id="badge-tools"></em></button>
     <button data-view="updates" title="Updates"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span class="lbl">Updates</span><em id="badge-updates"></em></button>
@@ -67,6 +72,7 @@
       </div>
       <div class="status">
         <span class="live"><i></i>Live <span id="updated" class="muted"></span></span>
+        <button id="theme-btn" type="button" class="chip-btn" title="Switch between following your device, light and dark">Theme: Auto</button>
         <button id="density" type="button" class="chip-btn" aria-pressed="false" title="Switch between compact and comfortable sizes">Compact</button>
         <button id="calm" type="button" class="chip-btn" aria-pressed="false" title="Turn animations off to save CPU and battery">Motion on</button>
         <span id="health" class="chip"></span>
@@ -522,6 +528,36 @@
       </div>
     </section>
 
+    <section id="view-procs" class="view" hidden>
+      <div class="toolbar">
+        <form id="pr-form" class="inline-form" autocomplete="off">
+          <input id="pr-q" type="search" placeholder="Name or process number" maxlength="60" aria-label="Find a process">
+          <select id="pr-user" aria-label="User"><option value="">All users</option></select>
+          <label class="check"><input type="checkbox" id="pr-kernel"> Kernel threads</label>
+        </form>
+        <span id="pr-count" class="muted"></span>
+        <span class="spacer"></span>
+        <button type="button" id="pr-pause" class="chip-btn" aria-pressed="false">Pause</button>
+      </div>
+      <p id="pr-note" class="muted" role="status"></p>
+      <div class="panel">
+        <div class="scroll"><table id="pr-table">
+          <thead><tr>
+            <th><button type="button" class="sort" data-sort="name">Name</button></th>
+            <th><button type="button" class="sort" data-sort="pid">PID</button></th>
+            <th><button type="button" class="sort" data-sort="user">User</button></th>
+            <th><button type="button" class="sort on" data-sort="cpu">CPU</button></th>
+            <th><button type="button" class="sort" data-sort="mem">Memory</button></th>
+            <th>Priority</th><th>Threads</th>
+            <th><button type="button" class="sort" data-sort="start">Running for</button></th><th></th>
+          </tr></thead>
+          <tbody id="pr-list"></tbody>
+        </table></div>
+        <p class="muted fine">CPU is shown like <code>top</code>: 100% is one full core. Only the short program name is shown, never its arguments, because those can contain passwords.
+          Ending, pausing or changing the priority of a process needs an account in the <code>sudo</code> group. Processes of TuxDeck itself, SSH, networking and the system cannot be changed here.</p>
+      </div>
+    </section>
+
     <section id="view-files" class="view" hidden>
       <div class="toolbar">
         <div id="fs-crumbs" class="crumbs" role="navigation" aria-label="Folder path"></div>
@@ -672,7 +708,7 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.21.0</footer>
+    <footer class="muted">TuxDeck 0.22.0</footer>
     </div>
   </main>
 </div>
@@ -686,6 +722,26 @@
       <button type="button" id="fs-cancel">Cancel</button>
       <button type="submit" id="fs-confirm">OK</button>
     </div>
+  </form>
+</dialog>
+<dialog id="pr-dialog" aria-labelledby="pr-d-title">
+  <form method="dialog" id="pr-d-form">
+    <h3 id="pr-d-title">Process</h3>
+    <p id="pr-d-info" class="muted"></p>
+    <h4>Stop it</h4>
+    <p class="fine muted"><b>End</b> asks the program to quit and lets it save and clean up. <b>Force kill</b> stops it at once and can lose unsaved work: use it only if End does nothing.
+      <b>Pause</b> freezes it until you press <b>Continue</b>.</p>
+    <div class="row-actions">
+      <button type="button" data-signal="TERM">End</button>
+      <button type="button" data-signal="KILL" class="danger">Force kill</button>
+      <button type="button" data-signal="STOP">Pause</button>
+      <button type="button" data-signal="CONT">Continue</button>
+    </div>
+    <h4>Priority</h4>
+    <p class="fine muted">From -20 (gets the CPU first) to 19 (gives way to everything else). 0 is normal. Negative numbers (more urgent) work too, because the helper runs with root rights.</p>
+    <div class="inline-form"><input id="pr-d-nice" type="number" min="-20" max="19" step="1" aria-label="Priority"><button type="button" id="pr-d-setnice">Set priority</button></div>
+    <p id="pr-d-error" class="bad" role="alert"></p>
+    <div class="dialog-buttons"><button type="button" id="pr-d-close">Close</button></div>
   </form>
 </dialog>
 <dialog id="srv-dialog" aria-labelledby="srv-d-title">
@@ -753,5 +809,6 @@
 <script src="/static/terminal.js"></script>
 <script src="/static/qr.js"></script>
 <script src="/static/twofactor.js"></script>
+<script src="/static/pwa.js"></script>
 </body>
 </html>

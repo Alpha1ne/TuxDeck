@@ -20,7 +20,7 @@ BASE = Path(__file__).resolve().parent.parent
 HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
 ADMIN_HELPER = os.environ.get("TUXDECK_ADMIN_SOCKET", "/run/tuxdeck-admin.sock")  # blocks addresses, see admin.py
 ADMIN_ACTIONS = ("status", "rules", "ban", "unban", "start", "stop", "restart",
-                 "alerts", "alerts_set", "alerts_test", "alerts_check", "integrity_scan", "integrity_accept")
+                 "alerts", "alerts_set", "alerts_test", "alerts_check", "integrity_scan", "integrity_accept", "proc_signal", "proc_nice")
 WINDOW = 300               # seconds that a failed login is remembered
 MAX_FAILURES = 5           # failed logins per address (an IPv6 /64 counts as one address)
 MAX_NAME_FAILURES = 20     # failed logins for one typed username, from anywhere
@@ -61,6 +61,17 @@ async def security_headers(request, call_next):
 @app.get("/")
 def index():
     return FileResponse(BASE / "static" / "index.html")
+
+
+@app.get("/sw.js")
+def service_worker():
+    # must be served from the root so it may control the whole app
+    return FileResponse(BASE / "static" / "sw.js", media_type="text/javascript")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(BASE / "static" / "manifest.webmanifest", media_type="application/manifest+json")
 
 
 @app.get("/metrics")
@@ -270,7 +281,7 @@ async def run_until_first_ends(*coroutines):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def ask_admin(action, ip, user, client, unit=None, rules=None):
+async def ask_admin(action, ip, user, client, unit=None, rules=None, target=None):
     """Pass one request to the firewall helper (a separate program with the rights this server lacks)."""
     gone = {"ok": action in ("status", "rules"), "can": False,
             "error": "The firewall helper is not running (systemctl status tuxdeck-admin.socket)."}
@@ -279,6 +290,8 @@ async def ask_admin(action, ip, user, client, unit=None, rules=None):
         body["unit"] = unit
     if rules is not None:
         body["rules"] = rules
+    if target is not None:
+        body["target"] = target
     request = json.dumps(body).encode() + b"\n"
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(ADMIN_HELPER), 5)
@@ -294,21 +307,21 @@ async def ask_admin(action, ip, user, client, unit=None, rules=None):
         writer.close()
     if not isinstance(reply, dict):
         return {"ok": False, "error": "The firewall helper did not answer."}
-    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action", "firewall", "alerts", "results", "started") if k in reply}
+    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action", "firewall", "alerts", "results", "started", "proc") if k in reply}
 
 
 async def relay_admin(ws, message):
     """The page asked for {"admin": "status" | "ban" | "unban", "ip": "..."}; answer it here, not in the bridge."""
     try:
         request = json.loads(message)
-        action, ip, unit, rules = request.get("admin"), request.get("ip"), request.get("unit"), request.get("rules")
+        action, ip, unit, rules, target = request.get("admin"), request.get("ip"), request.get("unit"), request.get("rules"), request.get("target")
     except (ValueError, AttributeError):
         return
     if action not in ADMIN_ACTIONS or not (ip is None or isinstance(ip, str) and len(ip) <= 45) \
             or not (unit is None or isinstance(unit, str) and len(unit) <= 90) \
-            or not (rules is None or isinstance(rules, dict)):
+            or not (rules is None or isinstance(rules, dict)) or not (target is None or isinstance(target, dict)):
         return
-    reply = await ask_admin(action, ip, ws.state.user, ws.client.host, unit, rules)
+    reply = await ask_admin(action, ip, ws.state.user, ws.client.host, unit, rules, target)
     if action not in ("status", "alerts"):
         log.info("%s %r by %r from %s: %s", action, ip or unit, ws.state.user, ws.client.host, "done" if reply.get("ok") else reply.get("error"))
     await ws.send_text(json.dumps({"admin": {**reply, "action": action, "ip": ip, "unit": unit}}))

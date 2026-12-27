@@ -1,5 +1,8 @@
 // Charts and 3D resource towers, drawn on canvas with no libraries.
 const Viz = (() => {
+  const DARK = { grid: "rgba(140,180,230,0.12)", text: "#7f93b3", cursor: "rgba(200,225,255,0.4)", tip: "rgba(6,14,28,0.92)", tipLine: "rgba(120,180,255,0.4)", tipInk: "#e6efff", off: "#1d3150" };
+  const LIGHT = { grid: "rgba(40,70,120,0.14)", text: "#586b89", cursor: "rgba(30,50,90,0.45)", tip: "rgba(255,255,255,0.97)", tipLine: "rgba(40,90,170,0.35)", tipInk: "#14213a", off: "#d3deee" };
+  const P = () => (document.documentElement.classList.contains("light") ? LIGHT : DARK);
   let still = Calm.still();
   Calm.watch(() => { still = Calm.still(); });
 
@@ -53,7 +56,7 @@ const Viz = (() => {
     const x0 = left, y0 = grid ? 6 : 2, y1 = grid ? h - 16 : h - 2;
     canvas._left = left;
     if (grid) {
-      g.strokeStyle = "rgba(140,180,230,0.12)"; g.fillStyle = "#7f93b3"; g.textAlign = "right"; g.lineWidth = 1;
+      g.strokeStyle = P().grid; g.fillStyle = P().text; g.textAlign = "right"; g.lineWidth = 1;
       [[0, top], [0.5, top / 2], [1, 0]].forEach(([f, value]) => {
         const y = Math.round(y0 + (y1 - y0) * f) + 0.5;
         g.beginPath(); g.moveTo(x0, y); g.lineTo(w, y); g.stroke();
@@ -79,7 +82,7 @@ const Viz = (() => {
     if (grid && hover !== null && hover !== undefined) {
       const longest = series.reduce((a, s) => (s.values.length > a.values.length ? s : a), series[0]);
       const x = xy(longest.values, hover)[0];
-      g.strokeStyle = "rgba(200,225,255,0.4)"; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+      g.strokeStyle = P().cursor; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
       const age = (longest.values.length - 1 - hover) * step;
       const rows = [age ? `${age} s ago` : "now"];
       for (const { values, color, name } of series) {
@@ -92,9 +95,9 @@ const Viz = (() => {
       g.font = "600 11px system-ui, sans-serif";
       const bw = Math.max(...rows.map((r) => g.measureText(r).width)) + 14, bh = rows.length * 15 + 6;
       const bx = x + 10 + bw > w ? x - 10 - bw : x + 10;
-      g.fillStyle = "rgba(6,14,28,0.92)"; g.strokeStyle = "rgba(120,180,255,0.4)";
+      g.fillStyle = P().tip; g.strokeStyle = P().tipLine;
       g.beginPath(); g.roundRect(bx, y0 + 2, bw, bh, 6); g.fill(); g.stroke();
-      g.fillStyle = "#e6efff";
+      g.fillStyle = P().tipInk;
       rows.forEach((r, i) => g.fillText(r, bx + 7, y0 + 2 + 15 * (i + 1)));
     }
   }
@@ -129,7 +132,7 @@ const Viz = (() => {
     const span = Math.max(1, to - from);
     const x = (t) => x0 + (w - x0 - 4) * (t - from) / span;
     const y = (v) => y1 - (y1 - y0) * Math.min(v, top) / top;
-    g.strokeStyle = "rgba(140,180,230,0.12)"; g.fillStyle = "#7f93b3"; g.textAlign = "right"; g.lineWidth = 1;
+    g.strokeStyle = P().grid; g.fillStyle = P().text; g.textAlign = "right"; g.lineWidth = 1;
     [[0, top], [0.5, top / 2], [1, 0]].forEach(([f, value]) => {
       const gy = Math.round(y0 + (y1 - y0) * f) + 0.5;
       g.beginPath(); g.moveTo(x0, gy); g.lineTo(w, gy); g.stroke();
@@ -169,7 +172,7 @@ const Viz = (() => {
     for (const p of first.points) if (p && (!best || Math.abs(p[0] - wanted) < Math.abs(best[0] - wanted))) best = p;
     if (!best || Math.abs(best[0] - wanted) > span / 20) return;
     const hx = x(best[0]);
-    g.strokeStyle = "rgba(200,225,255,0.4)"; g.beginPath(); g.moveTo(hx, y0); g.lineTo(hx, y1); g.stroke();
+    g.strokeStyle = P().cursor; g.beginPath(); g.moveTo(hx, y0); g.lineTo(hx, y1); g.stroke();
     const rows = [new Date(best[0] * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })];
     for (const s of series) {
       const p = s.points.find((q) => q && q[0] === best[0]);
@@ -180,9 +183,9 @@ const Viz = (() => {
     g.font = "600 11px system-ui, sans-serif"; g.textAlign = "left";
     const bw = Math.max(...rows.map((r) => g.measureText(r).width)) + 14, bh = rows.length * 15 + 6;
     const bx = hx + 10 + bw > w ? hx - 10 - bw : hx + 10;
-    g.fillStyle = "rgba(6,14,28,0.92)"; g.strokeStyle = "rgba(120,180,255,0.4)";
+    g.fillStyle = P().tip; g.strokeStyle = P().tipLine;
     g.beginPath(); g.roundRect(bx, y0 + 2, bw, bh, 6); g.fill(); g.stroke();
-    g.fillStyle = "#e6efff";
+    g.fillStyle = P().tipInk;
     rows.forEach((r, i) => g.fillText(r, bx + 7, y0 + 2 + 15 * (i + 1)));
   }
 
@@ -193,10 +196,10 @@ const Viz = (() => {
     const top = Math.max(5, ...values), step = w / values.length;
     values.forEach((v, i) => {
       const height = v ? Math.max(3, (h - 22) * v / top) : 2;
-      g.fillStyle = v ? color : "#1d3150";
+      g.fillStyle = v ? color : P().off;
       g.beginPath(); g.roundRect(i * step + 2, h - 16 - height, Math.max(2, step - 4), height, Math.min(5, step / 2 - 2, height / 2)); g.fill();
     });
-    g.fillStyle = "#7f93b3"; g.font = "11px system-ui, sans-serif";
+    g.fillStyle = P().text; g.font = "11px system-ui, sans-serif";
     g.fillText(start, 2, h - 3);
     g.textAlign = "right"; g.fillText("now", w - 2, h - 3);
     if (Math.max(...values)) g.fillText(`peak ${Math.max(...values)}`, w - 2, 11);
@@ -256,7 +259,7 @@ const Viz = (() => {
       pool.addColorStop(0, `hsla(${hue} 90% 60% / 0.38)`); pool.addColorStop(1, `hsla(${hue} 90% 60% / 0)`);
       g.fillStyle = pool; g.beginPath(); g.arc(0, 0, size * 2.3, 0, 7); g.fill();
       g.restore();
-      g.globalAlpha = 0.18;
+      g.globalAlpha = P() === LIGHT ? 0.32 : 0.18;
       prism(g, x, base, size, room, 205); // glass outline of 100%
       g.globalAlpha = 1;
       const tall = 3 + room * t.shown / 100;
@@ -266,9 +269,9 @@ const Viz = (() => {
       g.restore();
       prism(g, x, base, size, tall, hue);
       g.textAlign = "center";
-      g.fillStyle = "#8fa6c9"; g.font = "10px system-ui, sans-serif";
+      g.fillStyle = P().text; g.font = "10px system-ui, sans-serif";
       if (towers.length <= 10 || i % 2 === 0) g.fillText(t.label, x, h - 5);
-      g.fillStyle = "#fff"; g.font = "600 11px system-ui, sans-serif";
+      g.fillStyle = P().tipInk; g.font = "600 11px system-ui, sans-serif";
       if (towers.length <= 8) g.fillText(`${Math.round(t.value)}%`, x, base - 3 - room * t.shown / 100 - size * 1.2);
       if (t.value >= 75) { // a warning halo on the top of a tower that is getting full
         g.strokeStyle = `hsla(${hue} 100% 65% / 0.55)`; g.lineWidth = 1.5;

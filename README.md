@@ -109,6 +109,7 @@ Shown with sample data.
 - A rotating 3D globe marking the countries failed logins come from (offline lookup)
 - Alerts by Telegram or email for brute force, a login after failures, a new open port, failed `sudo` and changed important files, edited on the **Alerts** page
 - **File integrity watch** for passwd, shadow, sudoers, SSH keys, cron and more, with Scan now and Accept changes
+- **Processes** page with end, pause and priority change (administrators only), a **light theme**, and install as an app
 - **Log search** across the whole journal by words, level, service and time, with CSV download
 - Optional **two-factor login** with any authenticator app (recommended)
 
@@ -272,6 +273,22 @@ You need an account in the `sudo` group to change anything.
 On the **Servers** page, a row with a TuxDeck server has **Add live data**. On that other server run `sudo tuxdeck-metrics enable` once, then `sudo tuxdeck-metrics show`, and paste the token.
 CPU, memory, disk and load then update every 10 seconds. The token only reads those numbers, is kept in this browser, and is sent only when the other server's certificate is trusted
 (for example a DuckDNS one) or you have pinned its fingerprint.
+
+## Processes page
+
+![Processes](docs/processes.png)
+
+A sortable, filterable list of running processes (CPU like `top`, memory, priority, threads, age), refreshed every 3 seconds. Anyone who can log in can look; only
+administrators (the `sudo` group) can end, pause/resume or renice a process. TuxDeck itself, SSH, networking, systemd, dbus and kernel threads are protected, and
+the process number, start time and name are re-checked before anything is sent, so a recycled number can never hit the wrong program.
+
+## Light theme and installing as an app
+
+![Light theme](docs/light-theme.png)
+
+The **Theme** button in the top bar cycles Auto, Light and Dark. To install TuxDeck as an app on a phone or laptop, open it over a **trusted** HTTPS address
+(see the DuckDNS section; browsers refuse service workers on a self-signed certificate) and use the browser's *Install* / *Add to Home screen*.
+Offline you only get the page shell; live data always comes from the server.
 
 ## Two-factor login (optional, recommended)
 

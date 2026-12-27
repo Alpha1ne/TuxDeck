@@ -997,7 +997,7 @@ def start_log_search(module, request):
     threading.Thread(target=work, daemon=True).start()
 
 
-def handle_requests(worker, state, timeout, history=None, files=None, logsearch=None):
+def handle_requests(worker, state, timeout, history=None, files=None, logsearch=None, procs=None):
     """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each):
     {"range": 7} for login history, {"history": 24} for the History page. Returns False when the
     browser has gone away."""
@@ -1022,6 +1022,8 @@ def handle_requests(worker, state, timeout, history=None, files=None, logsearch=
                 emit({"history": history.read(request["history"])})
             elif "logq" in request:
                 start_log_search(logsearch, request["logq"])
+            elif "procs" in request and procs:
+                emit({"proclist": procs(request["procs"])})
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
     return True
@@ -1067,6 +1069,16 @@ def main():
     inventory = load_inventory()
     history = load_inventory("history")
     logsearch = load_inventory("logsearch")
+    procs_module = load_inventory("procs")
+    sampler = procs_module.Sampler() if procs_module and not once else None
+
+    def procs(request):
+        """One page of the process table. The very first call takes two readings so CPU is not all zero."""
+        if sampler.when is None:
+            sampler.sample()
+            time.sleep(0.4)
+        return {**procs_module.query(sampler.sample(), request), "id": request.get("id") if isinstance(request, dict) else None,
+                "time": int(time.time())}
     files_module = load_inventory("files")
     files = files_module.Files(emit) if files_module and not once else None
     finder = InventoryWorker(inventory) if inventory and not once else None
@@ -1087,7 +1099,7 @@ def main():
     while True:
         if once:
             time.sleep(1)
-        elif not handle_requests(worker, state, 2, history, files, logsearch):
+        elif not handle_requests(worker, state, 2, history, files, logsearch, procs if sampler else None):
             return
         data, previous = snapshot(previous)
         data["two_factor"] = os.environ.get("TUXDECK_2FA") == "1"  # set by the login helper

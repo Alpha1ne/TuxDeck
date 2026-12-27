@@ -109,6 +109,21 @@ small, and the web app, which is the exposed part, is the one that is sandboxed.
 - The check runs from this server, not from your browser. The token is sent **only** after the certificate is trusted by the system or equals the fingerprint you pinned. If the fingerprint differs, nothing is sent, not even a request.
 - A wrong token counts against the other server's `/metrics` limit (5 wrong tries block this address for a while), so the page stops sending a refused token until you change it.
 
+## Processes page (0.22)
+
+- The list is read from `/proc` as the logged-in user and shows only the short command name, never arguments (they can hold passwords).
+- Ending, pausing or renicing goes to the root helper and only for administrators (sudo/admin/wheel and a TuxDeck user).
+- Signals are sent through a kernel process handle (pidfd) after the start time is checked again, so a recycled number cannot be hit even in the tiny gap between check and signal. Priority changes have no such handle; that gap is microseconds and the process was just verified.
+- Only five signals are accepted: TERM, KILL, STOP, CONT, HUP. Priority must be a whole number from -20 to 19.
+- Before acting, the helper checks that the process number, start time and name still match the live process (no PID reuse), and refuses PID 1 and 2, kernel threads,
+  its own ancestry and any process in a protected unit (TuxDeck, ssh, dbus, systemd, networking).
+
+## Installable app and service worker (0.22)
+
+- `/sw.js` caches only plain GET requests for `/` and `/static/...` on this origin, so only public files. WebSockets, `/metrics` and everything else are never touched.
+- The content security policy is unchanged (`default-src 'self'`); the worker is a file, not inline code.
+- Browsers allow service workers only on trusted HTTPS, so with a self-signed certificate it silently stays off.
+
 ## Sessions
 
 - **Idle logout:** the dashboard logs you out after **15 minutes** without use. It warns you in the last minute;
