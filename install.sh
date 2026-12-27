@@ -47,15 +47,15 @@ chmod 640 "$CERTS/key.pem"
 chmod 644 "$CERTS/cert.pem"
 
 install -m 644 "$SRC/pam/$PAM_FILE" /etc/pam.d/tuxdeck
-cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.service" \
-   "$SRC/tuxdeck-alerts.service" "$SRC/tuxdeck-alerts.timer" "$SRC/tuxdeck-history.service" \
-   "$SRC/tuxdeck-admin.socket" "$SRC/tuxdeck-admin@.service" "$SRC/tuxdeck-admin-restore.service" \
-   "$SRC/tuxdeck-integrity@.service" "$SRC/tuxdeck-integrity.timer" /etc/systemd/system/
-install -m 755 "$SRC/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
-install -m 755 "$SRC/tuxdeck-https" /usr/local/bin/tuxdeck-https
-install -m 755 "$SRC/tuxdeck-metrics" /usr/local/bin/tuxdeck-metrics
-install -m 755 "$SRC/tuxdeck-2fa" /usr/local/bin/tuxdeck-2fa
-install -m 755 "$SRC/tuxdeck-integrity" /usr/local/bin/tuxdeck-integrity
+cp "$SRC/systemd/tuxdeck.service" "$SRC/systemd/tuxdeck-session.socket" "$SRC/systemd/tuxdeck-session@.service" \
+   "$SRC/systemd/tuxdeck-alerts.service" "$SRC/systemd/tuxdeck-alerts.timer" "$SRC/systemd/tuxdeck-history.service" \
+   "$SRC/systemd/tuxdeck-admin.socket" "$SRC/systemd/tuxdeck-admin@.service" "$SRC/systemd/tuxdeck-admin-restore.service" \
+   "$SRC/systemd/tuxdeck-integrity@.service" "$SRC/systemd/tuxdeck-integrity.timer" /etc/systemd/system/
+install -m 755 "$SRC/bin/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
+install -m 755 "$SRC/bin/tuxdeck-https" /usr/local/bin/tuxdeck-https
+install -m 755 "$SRC/bin/tuxdeck-metrics" /usr/local/bin/tuxdeck-metrics
+install -m 755 "$SRC/bin/tuxdeck-2fa" /usr/local/bin/tuxdeck-2fa
+install -m 755 "$SRC/bin/tuxdeck-integrity" /usr/local/bin/tuxdeck-integrity
 install -d -m 700 -o root -g root /etc/tuxdeck/2fa
 systemctl daemon-reload
 systemctl enable tuxdeck-session.socket

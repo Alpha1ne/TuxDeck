@@ -3,6 +3,7 @@
 ## 0.22.1
 - Security hardening from a fuzzing pass: unit, user, host and token checks no longer accept a trailing newline; downloading a named pipe is refused
   instead of hanging; log search refuses non-text fields
+- Repository tidy-up: commands moved to `bin/`, systemd units to `systemd/`, an unused screenshot removed. The installed files and the `.deb` contents are unchanged
 
 ## 0.22.0
 - New **Processes** page: every process with CPU, memory, priority, threads and age, sortable and filterable (name, number, user, kernel threads), refreshed every 3 seconds.

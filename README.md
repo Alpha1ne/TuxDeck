@@ -488,7 +488,11 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `requirements.txt`, `requirements-geo.txt` | Python libraries; the second one (country lookup) is optional |
 | `SECURITY.md` | Threat model, controls, settings, hardening checklist, known limits |
 | `CHANGELOG.md` | What changed in each version |
-| `tuxdeck*.service`, `tuxdeck-session.socket`, `tuxdeck-alerts.timer` | systemd units |
+| `systemd/` | systemd units (services, sockets and timers) |
+| `bin/` | The `tuxdeck-2fa`, `tuxdeck-alerts`, `tuxdeck-https`, `tuxdeck-integrity` and `tuxdeck-metrics` commands |
+| `docs/` | Screenshots used in this README |
+| `tools/` | Maintainer script that regenerates the globe map data |
+| `.github/workflows/` | The APT repository publishing workflow (parked) |
 | `packaging/build-deb.sh` | Builds the `.deb` package |
 
 ## Publishing an APT repository (maintainer, not live yet)

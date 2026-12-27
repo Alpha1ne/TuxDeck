@@ -3,3 +3,8 @@ venv/
 *.pem
 *.deb
 public/
+*.zip
+*.log
+*.egg-info/
+.DS_Store
+.pytest_cache/
