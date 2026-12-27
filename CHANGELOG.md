@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.21.0
+- **Log search** on the Logs page: words (all must appear, `-word` leaves lines out), level, service and time range (1 hour to 30 days),
+  matches highlighted, Download CSV. It searches as the logged-in user, so it shows only what that account may read. The live list stays below
+- **File integrity watch**: hashes passwd, shadow, sudoers, SSH config and keys, cron, PAM, systemd units and a few key programs, and shows what
+  changed since the saved baseline on the Security page. A root timer scans hourly; **Scan now** and **Accept changes** are on the page (administrators only).
+  Add your own paths in `/etc/tuxdeck/integrity.paths`. Alerts can message you about changes. CLI: `sudo tuxdeck-integrity scan|accept|status|list`
+- **Alerts page**: see and edit the watched services, the disk limit and which alert types are on, send a test message, or run a check now. Tokens and passwords are never shown or sent to the page
+- **Live numbers on the Servers page**: CPU, memory, disk and load of your other TuxDeck servers. Press *Live data* on a row and paste that server's metrics token.
+  The token is sent only over a trusted certificate or one you pinned by its fingerprint
+- The admin helper can now write `/etc/tuxdeck` (alert rules only) and start the integrity scan; re-run the installer to pick up the new unit files
+- The sidebar is tighter on short screens so Log out stays in view
+
 ## 0.20.0
 - New **two-factor login** (optional, recommended). Turn it on from the Security page: confirm your password, scan a QR code
   with an authenticator app (or type the key), confirm one code, and save 8 one-time backup codes. After that the dashboard

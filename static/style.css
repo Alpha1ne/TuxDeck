@@ -418,3 +418,39 @@ button.crumb:hover, button.link-button:hover { text-decoration: underline; }
 .secret { font-size: 1.05em; letter-spacing: 0.05em; word-break: break-all; user-select: all; }
 .backup { background: rgba(8, 16, 32, 0.7); border: 1px solid var(--line); border-radius: 10px; padding: 0.6em 0.9em; columns: 2; font-size: 1.05em; margin: 0.6em 0; }
 .check { display: flex; gap: 0.5em; align-items: center; margin-top: 0.6em; }
+
+/* Log search */
+.log-form { align-items: center; }
+.log-form input[type=search] { flex: 1 1 22em; }
+.log-form select { background: rgba(8, 16, 32, 0.7); color: var(--ink); border: 1px solid var(--line); border-radius: 99px; padding: 0.35em 0.9em; font: inherit; }
+#lq-results { padding: 0.6em 0.7em; border-radius: 1.5em; background: linear-gradient(180deg, rgba(3, 12, 10, 0.9), rgba(4, 10, 20, 0.94)); max-height: 60vh; }
+#lq-results .line { display: grid; grid-template-columns: 9.5em 5.5em 11em 1fr; gap: 0 0.8em; }
+#lq-results .line .when, #lq-results .line .unit { color: #8da2c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lq-results .line .lvl { text-transform: uppercase; font-size: 0.82em; letter-spacing: 0.04em; align-self: center; }
+#lq-results mark { background: rgba(255, 214, 90, 0.28); color: inherit; border-radius: 3px; padding: 0 1px; }
+@media (max-width: 800px) { #lq-results .line { grid-template-columns: 1fr; } }
+
+/* File integrity and Alerts */
+#fi-card .row-actions { margin-top: 0.6em; }
+#fi-table td:first-child { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.checks { display: grid; gap: 0.35em; margin: 0.4em 0 0.8em; }
+.checks label { display: flex; gap: 0.6em; align-items: center; cursor: pointer; }
+.al-disk input { width: 5em; background: rgba(8, 16, 32, 0.7); color: var(--ink); border: 1px solid var(--line); border-radius: 99px; padding: 0.3em 0.8em; font: inherit; }
+#al-body h3 { margin: 1em 0 0.3em; font-size: 1em; }
+#al-services { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.4em 0 0.7em; }
+#al-services .tag { display: inline-flex; gap: 0.4em; align-items: center; padding: 0.2em 0.4em 0.2em 0.8em; border: 1px solid var(--line); border-radius: 99px; }
+#al-services .tag button { padding: 0 0.5em; border-radius: 99px; line-height: 1.4; }
+
+/* Servers: live numbers */
+.mini { display: inline-block; width: 4.2em; height: 0.5em; border-radius: 99px; background: rgba(120, 150, 200, 0.18); vertical-align: middle; margin-right: 0.5em; overflow: hidden; }
+.mini i { display: block; height: 100%; border-radius: 99px; background: var(--ok, #35d08a); }
+.mini.warn i { background: var(--warn); }
+.mini.bad i { background: var(--bad); }
+#srv-dialog { width: min(32em, calc(100vw - 2em)); }
+#srv-dialog input[type=password] { width: 100%; box-sizing: border-box; }
+.fingerprint { display: block; word-break: break-all; padding: 0.5em 0.7em; border-radius: 0.7em; background: rgba(8, 16, 32, 0.7); margin: 0.4em 0; }
+#srv-dialog .check { display: flex; gap: 0.6em; align-items: flex-start; }
+.nowrap { white-space: nowrap; }
+/* Seventeen sidebar items: tighten them on short screens so Log out stays in view */
+@media (min-width: 801px) and (max-height: 860px) { nav { gap: 0.1em; } nav button { padding: 0.42em 0.8em; } }
+#lq-results .line { grid-template-columns: 12.5em 5.5em 10em 1fr; }

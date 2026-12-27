@@ -50,6 +50,7 @@
     <button data-view="firewall" title="Firewall"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v4H3zM3 11h8v4H3zM13 11h8v4h-8zM3 17h18v3H3z"/></svg><span class="lbl">Firewall</span></button>
     <button data-view="servers" title="Servers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 10v4"/></svg><span class="lbl">Servers</span></button>
     <button data-view="files" title="Files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><span class="lbl">Files</span></button>
+    <button data-view="alerts" title="Alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 1112 0v6l2 2H4zM10 21h4"/></svg><span class="lbl">Alerts</span></button>
     <button data-view="disk" title="Disk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7c0-2 3.5-3 8-3s8 1 8 3-3.5 3-8 3-8-1-8-3zM4 7v5c0 2 3.5 3 8 3s8-1 8-3V7M4 12v5c0 2 3.5 3 8 3s8-1 8-3v-5"/></svg><span class="lbl">Disk</span></button>
     <button data-view="history" title="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span class="lbl">History</span></button>
     <button data-view="ports" title="Ports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-5v3H9v-3H4zM8 9v3M12 9v3M16 9v3"/></svg><span class="lbl">Ports</span></button>
@@ -197,6 +198,16 @@
     </section>
 
     <section id="view-security" class="view" hidden>
+      <div class="panel" id="fi-card">
+        <h2>File integrity <span id="fi-state" class="badge inactive">Not run yet</span></h2>
+        <p id="fi-text" class="muted"></p>
+        <div class="scroll"><table id="fi-table" hidden>
+          <thead><tr><th>File</th><th>Change</th><th>What</th></tr></thead>
+          <tbody id="fi-list"></tbody>
+        </table></div>
+        <span class="row-actions"><button type="button" id="fi-scan">Scan now</button><button type="button" id="fi-accept" hidden>Accept changes</button></span>
+        <p id="fi-msg" class="muted fine" role="status"></p>
+      </div>
       <div class="panel" id="tf-card">
         <h2>Two-factor login <span id="tf-state" class="badge inactive">Off</span></h2>
         <p id="tf-text" class="muted"></p>
@@ -471,12 +482,43 @@
       <div class="panel">
         <h2>Your servers</h2>
         <div class="scroll"><table>
-          <thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Reply time</th><th>Certificate</th><th>TuxDeck</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Address</th><th>Status</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Load</th><th>Reply</th><th>Certificate</th><th></th></tr></thead>
           <tbody id="srv-list"></tbody>
         </table></div>
         <p class="muted fine">The list is saved in this browser only. Each check opens a secure connection from <b>this</b> server to the other one
-          and looks at the certificate and page title. No password is sent or stored, so to see another server's details, open it and log in there.
-          Compare the fingerprint (hover it) with the one printed by that server's installer to be sure it is the right machine.</p>
+          and looks at the certificate and page title. No password is ever sent. For live CPU, memory and disk numbers press <b>Live data</b> on a row:
+          the other server must have <code>sudo tuxdeck-metrics enable</code> turned on, and you paste its read-only metrics token (kept in this browser only,
+          sent only over a connection whose certificate is trusted or that you pinned). Compare the fingerprint (hover it) with the one printed by that server's installer.</p>
+      </div>
+    </section>
+
+    <section id="view-alerts" class="view" hidden>
+      <div class="panel">
+        <h2>Alerts <span id="al-state" class="badge inactive">Checking...</span></h2>
+        <p id="al-note" class="muted" role="status"></p>
+        <div id="al-body" hidden>
+          <h3>Sent to</h3>
+          <p id="al-channels"></p>
+          <h3>Tell me about</h3>
+          <div id="al-kinds" class="checks"></div>
+          <h3>Services to watch</h3>
+          <p class="muted fine">You get a message when a watched service stops, and another when it is back.</p>
+          <div id="al-services" class="chips"></div>
+          <form id="al-add" class="inline-form">
+            <input id="al-svc" list="lq-units" placeholder="Service name, for example nginx" maxlength="80" aria-label="Service to watch">
+            <button type="submit" class="small">Add</button>
+          </form>
+          <h3>Disk</h3>
+          <label class="al-disk">Warn when the main disk is over
+            <input id="al-disk" type="number" min="0" max="99" step="1" aria-label="Disk limit in percent"> % full <span class="muted">(0 turns it off)</span></label>
+          <p><span class="row-actions">
+            <button type="button" id="al-save">Save changes</button>
+            <button type="button" id="al-test" class="small">Send a test message</button>
+            <button type="button" id="al-check" class="small">Check now</button>
+          </span></p>
+          <p id="al-msg" class="muted" role="status"></p>
+        </div>
+        <p class="muted fine">Tokens and passwords for Telegram or email are never shown here. To change where alerts go, run <code>sudo tuxdeck-alerts setup</code> on the server.</p>
       </div>
     </section>
 
@@ -577,7 +619,35 @@
 
     <section id="view-logs" class="view" hidden>
       <div class="panel">
-        <div class="toolbar"><input id="log-filter" type="search" placeholder="Search warnings and errors" aria-label="Search logs"><span id="log-count" class="muted"></span></div>
+        <h2>Search the journal</h2>
+        <form id="lq-form" class="inline-form log-form">
+          <input id="lq-text" type="search" placeholder="Words to find, for example: failed password -cron" maxlength="200" aria-label="Words to find">
+          <select id="lq-level" aria-label="Level">
+            <option value="err">Errors and worse</option>
+            <option value="warning" selected>Warnings and worse</option>
+            <option value="notice">Notices and worse</option>
+            <option value="info">Everything but debug</option>
+            <option value="debug">Everything</option>
+          </select>
+          <input id="lq-unit" list="lq-units" placeholder="Service (any)" maxlength="80" aria-label="Service">
+          <datalist id="lq-units"></datalist>
+          <select id="lq-since" aria-label="Time range">
+            <option value="1h">Last hour</option>
+            <option value="6h">Last 6 hours</option>
+            <option value="24h" selected>Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+          </select>
+          <button type="submit" id="lq-go">Search</button>
+          <button type="button" id="lq-csv" class="small" hidden>Download CSV</button>
+        </form>
+        <p class="muted fine">All words must appear (any case). Put a minus in front of a word to leave out lines with it. You see only what your account may read.</p>
+        <p id="lq-note" class="muted" role="status"></p>
+        <div id="lq-results" class="scroll logs" hidden></div>
+      </div>
+      <div class="panel">
+        <h2>Live warnings and errors</h2>
+        <div class="toolbar"><input id="log-filter" type="search" placeholder="Filter the live list" aria-label="Filter the live list"><span id="log-count" class="muted"></span></div>
         <div id="logs" class="scroll logs"></div>
       </div>
     </section>
@@ -602,7 +672,7 @@
       </div>
     </section>
 
-    <footer class="muted">TuxDeck 0.20.0</footer>
+    <footer class="muted">TuxDeck 0.21.0</footer>
     </div>
   </main>
 </div>
@@ -615,6 +685,26 @@
     <div class="dialog-buttons">
       <button type="button" id="fs-cancel">Cancel</button>
       <button type="submit" id="fs-confirm">OK</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="srv-dialog" aria-labelledby="srv-d-title">
+  <form method="dialog" id="srv-d-form">
+    <h3 id="srv-d-title">Live data</h3>
+    <p>On <b id="srv-d-name"></b> run <code>sudo tuxdeck-metrics enable</code> (once), then <code>sudo tuxdeck-metrics show</code> and paste the token here.
+      The token only lets someone read CPU, memory, disk and traffic numbers.</p>
+    <input id="srv-d-token" type="password" placeholder="Metrics token" autocomplete="off" maxlength="200" aria-label="Metrics token">
+    <div id="srv-d-pin" hidden>
+      <p>This server uses a self-signed certificate, so TuxDeck must be sure it is the right machine before it sends the token.
+        Its fingerprint (SHA-256) is:</p>
+      <code id="srv-d-fp" class="fingerprint"></code>
+      <label class="check"><input type="checkbox" id="srv-d-trust"> It matches what that server's installer printed. Trust it.</label>
+    </div>
+    <p id="srv-d-error" class="bad" role="alert"></p>
+    <div class="dialog-buttons">
+      <button type="button" id="srv-d-remove" hidden>Remove token</button>
+      <button type="button" id="srv-d-cancel">Cancel</button>
+      <button type="submit" id="srv-d-save">Save</button>
     </div>
   </form>
 </dialog>

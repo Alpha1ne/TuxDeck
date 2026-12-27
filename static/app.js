@@ -14,7 +14,7 @@ const ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 const CHECK_LABEL = { fail: "Fix", warn: "Review", info: "Info", pass: "OK" };
 const CHECK_KIND = { fail: "failed", warn: "warn", info: "inactive", pass: "running" };
 const TITLES = { overview: "Overview", services: "Services", security: "Security", tools: "Tools and services",
-  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", files: "Files", disk: "Disk", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
+  ports: "Ports", history: "History", updates: "Updates", docker: "Docker", files: "Files", alerts: "Alerts", disk: "Disk", firewall: "Firewall", servers: "Servers", schedule: "Schedule", users: "Users", logs: "Warnings and errors", terminal: "Terminal" };
 const history = { cpu: [], ram: [], disk: [], in: [], out: [], load: [] };
 const percent = (v) => `${Math.round(v)}%`;
 const rate = (v) => `${bytes(v)}/s`;
@@ -528,26 +528,68 @@ let servers = [], serverResults = {};
 try { servers = JSON.parse(localStorage.getItem("tuxdeck-servers") || "[]").filter((x) => x && typeof x.host === "string").slice(0, 20); } catch (e) { servers = []; }
 function saveServers() { try { localStorage.setItem("tuxdeck-servers", JSON.stringify(servers)); } catch (e) { /* private mode: keep it in memory */ } }
 const keyOf = (x) => `${x.host}:${x.port}`;
+let badToken = {}, lastCheck = 0;  // servers whose token was refused: not sent again until it is edited
 function checkServers() {
-  if (servers.length) sendAdmin({ probe: servers.map((x) => ({ host: x.host, port: x.port })) });
+  lastCheck = Date.now();
+  if (servers.length) sendAdmin({ probe: servers.map((x) => ({ host: x.host, port: x.port, ...(x.token && !badToken[keyOf(x)] ? { token: x.token, pin: x.pin || "" } : {}) })) });
   showServers();
 }
+const METRIC_PROBLEMS = { token: "Token refused", off: "Live data is off there", limited: "Too many tries there", certificate: "Certificate not trusted", failed: "No answer" };
+function meter(value) {
+  if (typeof value !== "number") return "-";
+  const box = element("span", undefined, "nowrap"), bar = element("span", undefined, value >= 90 ? "mini bad" : value >= 75 ? "mini warn" : "mini");
+  const fill = element("i"); fill.style.width = `${Math.max(0, Math.min(100, value))}%`; bar.append(fill);
+  box.append(bar, `${Math.round(value)}%`); return box;
+}
+function openLive(x) {
+  const r = serverResults[keyOf(x)];
+  $("srv-d-name").textContent = x.name || x.host; $("srv-d-token").value = x.token || ""; $("srv-d-error").textContent = "";
+  const needPin = !!(r && r.up && !r.trusted && r.fingerprint);
+  $("srv-d-pin").hidden = !needPin;
+  if (needPin) { $("srv-d-fp").textContent = r.fingerprint.match(/.{2}/g).join(":"); $("srv-d-trust").checked = !!x.pin && x.pin === r.fingerprint; }
+  $("srv-d-remove").hidden = !x.token;
+  $("srv-dialog").dataset.key = keyOf(x);
+  $("srv-dialog").showModal();
+}
+$("srv-d-cancel").addEventListener("click", () => $("srv-dialog").close());
+$("srv-d-remove").addEventListener("click", () => {
+  const x = servers.find((y) => keyOf(y) === $("srv-dialog").dataset.key);
+  if (x) { delete x.token; delete x.pin; delete badToken[keyOf(x)]; saveServers(); }
+  $("srv-dialog").close(); showServers();
+});
+$("srv-d-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const x = servers.find((y) => keyOf(y) === $("srv-dialog").dataset.key), token = $("srv-d-token").value.trim(), r = x && serverResults[keyOf(x)];
+  if (!x) return;
+  if (!/^[A-Za-z0-9._~+\/=-]{24,200}$/.test(token)) { $("srv-d-error").textContent = "That does not look like a TuxDeck metrics token (24 or more letters and digits)."; return; }
+  if (!$("srv-d-pin").hidden && !$("srv-d-trust").checked) { $("srv-d-error").textContent = "Tick the box to trust this certificate, or the token cannot be sent safely."; return; }
+  x.token = token;
+  if (!$("srv-d-pin").hidden && r) x.pin = r.fingerprint; else delete x.pin;
+  delete badToken[keyOf(x)]; saveServers(); $("srv-dialog").close(); checkServers();
+});
 function showServers(results) {
   if (results) { serverResults = {}; for (const r of results) serverResults[keyOf(r)] = r; }
   set("srv-note", servers.length ? "" : "No servers yet. Add the address of another TuxDeck server above (default port 9443).");
   fillTable("srv-list", servers.map((x) => {
-    const r = serverResults[keyOf(x)];
+    const r = serverResults[keyOf(x)], m = r && r.metrics;
+    if (r && r.metrics_error === "token") badToken[keyOf(x)] = true;
     const open = element("a", "Open", "badge running");
     open.href = `https://${x.host.includes(":") ? `[${x.host}]` : x.host}:${x.port}/`;
     open.target = "_blank"; open.rel = "noopener noreferrer";
+    const live = element("button", x.token ? "Live data" : "Add live data", "small");
+    live.type = "button"; live.addEventListener("click", () => openLive(x));
     const remove = element("button", "Remove", "small");
     remove.type = "button";
     remove.addEventListener("click", () => { servers = servers.filter((y) => keyOf(y) !== keyOf(x)); saveServers(); showServers(); });
     const cert = r && r.up ? badge(r.trusted ? "Trusted" : "Self-signed", r.trusted ? "running" : "exited") : "-";
     if (r && r.fingerprint) cert.title = `SHA-256 ${r.fingerprint.match(/.{2}/g).join(":")}`;
-    return [element("b", x.name || x.host), `${x.host}:${x.port}`,
-      !r ? badge("Checking...", "inactive") : r.up ? badge("Online", "running") : badge(r.error ? `Offline (${r.error})` : "Offline", "failed"),
-      r && r.up ? `${r.ms} ms` : "-", cert, r && r.up ? (r.tuxdeck ? "Yes" : "Not TuxDeck") : "-", (() => { const box = element("span", undefined, "row-actions"); box.append(open, remove); return box; })()];
+    const status = !r ? badge("Checking...", "inactive") : r.up ? (r.tuxdeck ? badge("Online", "running") : badge("Online, not TuxDeck", "exited"))
+      : badge(r.error ? `Offline (${r.error})` : "Offline", "failed");
+    const problem = r && r.metrics_error ? element("span", METRIC_PROBLEMS[r.metrics_error] || "No live data", "muted") : "-";
+    const cells = m ? [meter(m.cpu), meter(m.ram), meter(m.disk), typeof m.load === "number" ? String(m.load) : "-"] : [problem, "-", "-", "-"];
+    if (m) status.title = `${m.hostname || ""} up ${Math.floor((m.uptime || 0) / 86400)} d, network ${bytes(m.net_in || 0)}/s in, ${bytes(m.net_out || 0)}/s out`;
+    const box = element("span", undefined, "row-actions"); box.append(...(r && r.up && r.tuxdeck ? [live] : []), open, remove);
+    return [element("b", x.name || x.host), `${x.host}:${x.port}`, status, ...cells, r && r.up ? `${r.ms} ms` : "-", cert, box];
   }), "No servers yet");
 }
 $("srv-form").addEventListener("submit", (event) => {
@@ -561,7 +603,10 @@ $("srv-form").addEventListener("submit", (event) => {
   checkServers();
 });
 $("srv-refresh").addEventListener("click", checkServers);
-setInterval(() => { if (!$("view-servers").hidden && !$("dash").hidden) checkServers(); }, 60000);
+setInterval(() => {  // every 10 seconds when live numbers are on for a server, otherwise every minute
+  if ($("view-servers").hidden || $("dash").hidden) return;
+  if (Date.now() - lastCheck >= (servers.some((x) => x.token && !badToken[keyOf(x)]) ? 10000 : 60000) - 500) checkServers();
+}, 5000);
 
 // ---- Files and Disk pages. Everything goes through the bridge, so it all happens as the logged-in user.
 const fsMessage = (op, fields) => sendAdmin({ fs: { op, ...fields } });
@@ -737,6 +782,8 @@ $("du-refresh").addEventListener("click", () => goDisk(duPath));
 
 function showAdmin(reply) {
   if (reply.action === "rules") { showFirewall(reply); return; }
+  if (typeof reply.action === "string" && reply.action.startsWith("alerts")) { showAlerts(reply); return; }
+  if (reply.action === "integrity_scan" || reply.action === "integrity_accept") { integrityReply(reply); return; }
   if (["start", "stop", "restart"].includes(reply.action)) { serviceReply(reply); return; }
   admin = {
     can: !!reply.can, backend: reply.backend || "", bans: Array.isArray(reply.bans) ? reply.bans : [],
@@ -750,6 +797,7 @@ function showAdmin(reply) {
   $("ban-confirm").disabled = false;
   if (security) showSecurity();
   showServices();
+  showIntegrity();  // its buttons depend on whether this account may use the helper
 }
 function openBan(ip) {
   $("ban-ip").textContent = ip;
@@ -898,6 +946,158 @@ function showLogs() {
     element("div", line, /error|fail|denied|critical/i.test(line) ? "line error" : /warn/i.test(line) ? "line warn" : "line")));
 }
 
+// ---- Logs page: search the whole journal (the live list above stays as it was)
+const LEVEL_NAMES = ["emerg", "alert", "crit", "error", "warning", "notice", "info", "debug"];
+let lastSearch = [], searchId = 0, searchWaiting = 0;
+function fillUnits() {
+  const list = $("lq-units");
+  if (list.childElementCount || !services.length) return;
+  list.replaceChildren(...services.slice(0, 400).map((x) => { const o = element("option"); o.value = x.name.replace(/\.service$/, ""); return o; }));
+}
+function showSearch(result) {
+  if (!result || result.id !== searchId) return;  // an answer to an older search
+  clearTimeout(searchWaiting); $("lq-go").disabled = false;
+  if (result.error) { set("lq-note", result.error); $("lq-results").hidden = true; $("lq-csv").hidden = true; return; }
+  lastSearch = result.entries;
+  const words = $("lq-text").value.toLowerCase().split(/\s+/).filter((w) => w && !w.startsWith("-")).slice(0, 8);
+  set("lq-note", `${result.entries.length} match${result.entries.length === 1 ? "" : "es"}, newest first (looked through ${result.scanned}).`
+    + (result.truncated ? " More exist: narrow the words, service or time." : ""));
+  $("lq-csv").hidden = !result.entries.length;
+  const box = $("lq-results");
+  box.hidden = false;
+  box.replaceChildren(...(result.entries.length ? result.entries : [null]).map((row) => {
+    if (!row) return element("div", "Nothing matched.", "muted");
+    const line = element("div", undefined, row.p <= 3 ? "line error" : row.p === 4 ? "line warn" : "line");
+    line.append(element("span", new Date(row.t * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" }), "when"),
+      element("span", LEVEL_NAMES[row.p], "lvl"), element("span", row.u.replace(/\.service$/, ""), "unit"), highlight(row.m, words));
+    line.lastChild.title = row.m;
+    return line;
+  }));
+}
+function highlight(text, words) {
+  const span = element("span");
+  const found = words.filter((w) => w.length > 0).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!found.length) { span.textContent = text; return span; }
+  const pattern = new RegExp(`(${found.join("|")})`, "gi");
+  text.split(pattern).forEach((part, i) => { if (i % 2) span.append(element("mark", part)); else if (part) span.append(part); });
+  return span;
+}
+$("lq-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  searchId += 1;
+  set("lq-note", "Searching... a long range can take several seconds.");
+  $("lq-go").disabled = true;
+  clearTimeout(searchWaiting); searchWaiting = setTimeout(() => { $("lq-go").disabled = false; set("lq-note", "No answer yet. Try a shorter time range."); }, 30000);
+  sendAdmin({ logq: { id: searchId, text: $("lq-text").value.trim(), level: $("lq-level").value, unit: $("lq-unit").value.trim(), since: $("lq-since").value } });
+});
+$("lq-csv").addEventListener("click", () => {
+  const cell = (v) => `"${String(v).replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"`;  // a leading = + - @ would run as a formula in a spreadsheet
+  const text = ["time_utc,level,unit,message", ...lastSearch.map((r) => [new Date(r.t * 1000).toISOString(), LEVEL_NAMES[r.p], r.u, r.m].map(cell).join(","))].join("\n");
+  const link = element("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  link.download = `tuxdeck-${String(data.host || "server").replace(/[^\w.-]/g, "_")}-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.append(link); link.click(); link.remove();
+});
+
+// ---- Security page: file integrity watch (the root scan writes a report; the page shows it)
+let integrity, acceptArmed = 0;
+function when2(t) { return new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
+function showIntegrity() {
+  const r = integrity, changes = r ? r.changes : [];
+  const state = $("fi-state");
+  if (!r) {
+    state.textContent = "Not run yet"; state.className = "badge inactive";
+    set("fi-text", "The first check runs a few minutes after boot, then every hour. You can also press Scan now.");
+  } else if (changes.length) {
+    state.textContent = `${changes.length}${r.more ? "+" : ""} changed`; state.className = "badge failed";
+    set("fi-text", `Checked ${when2(r.time)}. These watched files differ from the saved baseline (${when2(r.baseline_time)}). If you made the change, press Accept changes. If not, find out who did.`);
+  } else {
+    state.textContent = "Unchanged"; state.className = "badge running";
+    set("fi-text", r.first ? `Baseline saved ${when2(r.time)}: ${r.checked} files. From now on any change is reported here.`
+      : `${r.checked} important files match the baseline from ${when2(r.baseline_time)}. Last checked ${when2(r.time)}.`);
+  }
+  $("fi-table").hidden = !changes.length;
+  fillTable("fi-list", changes.map((c) => {
+    const what = c.what.join(", ") + (c.update ? " (probably a software update)" : "");
+    return [c.path, badge(c.state === "new" ? "New" : c.state === "removed" ? "Removed" : "Changed", c.state === "changed" ? "exited" : "failed"), what];
+  }), "");
+  $("fi-accept").hidden = !changes.length;
+  for (const id of ["fi-scan", "fi-accept"]) { $(id).disabled = !admin.can; $(id).title = admin.can ? "" : "Needs an account in the sudo group that may log in to TuxDeck."; }
+}
+function integrityReply(reply) {
+  $("fi-scan").disabled = !admin.can; $("fi-accept").disabled = !admin.can;
+  if (!reply.ok || reply.error) { set("fi-msg", reply.error || "That did not work."); return; }
+  set("fi-msg", reply.action === "integrity_scan" ? "Scan started. The result appears here within about ten seconds." : "Accepted. The baseline now matches the files as they are.");
+}
+$("fi-scan").addEventListener("click", () => { $("fi-scan").disabled = true; set("fi-msg", "Starting the scan..."); sendAdmin({ admin: "integrity_scan" }); });
+$("fi-accept").addEventListener("click", () => {
+  if (Date.now() - acceptArmed > 6000) {  // the first click only asks "are you sure"
+    acceptArmed = Date.now(); $("fi-accept").textContent = "Click again to accept"; set("fi-msg", "This tells TuxDeck the changes above are fine. Click again within a few seconds to confirm.");
+    setTimeout(() => { $("fi-accept").textContent = "Accept changes"; }, 6000); return;
+  }
+  acceptArmed = 0; $("fi-accept").textContent = "Accept changes"; $("fi-accept").disabled = true; sendAdmin({ admin: "integrity_accept" });
+});
+
+// ---- Alerts page: view and edit what the alert check watches (secrets stay on the server)
+const ALERT_KINDS = [["brute_force", "Repeated failed SSH logins from one address"], ["login_after_failures", "An SSH login that worked after many failures (possible break-in)"],
+  ["new_port", "A new listening port"], ["failed_sudo", "Failed sudo attempts"], ["file_changes", "Changes to important files (see File integrity on the Security page)"]];
+let alertDraft = null;
+function drawAlerts() {
+  const d = alertDraft;
+  $("al-kinds").replaceChildren(...ALERT_KINDS.map(([key, label]) => {
+    const box = element("input"); box.type = "checkbox"; box.checked = !!d.kinds[key];
+    box.addEventListener("change", () => { d.kinds[key] = box.checked; });
+    const row = element("label"); row.append(box, label); return row;
+  }));
+  $("al-services").replaceChildren(...(d.services.length ? d.services : [null]).map((name) => {
+    if (!name) return element("span", "None yet.", "muted");
+    const remove = element("button", "x", "small"); remove.type = "button"; remove.title = `Stop watching ${name}`;
+    remove.addEventListener("click", () => { d.services = d.services.filter((x) => x !== name); drawAlerts(); });
+    const tag = element("span", undefined, "tag"); tag.append(name, remove); return tag;
+  }));
+  $("al-disk").value = d.disk;
+}
+function showAlerts(reply) {
+  for (const id of ["al-save", "al-test", "al-check"]) $(id).disabled = false;
+  if (reply.error && !reply.alerts) {
+    set("al-msg", reply.error);
+    if (!alertDraft) { set("al-state", "Unavailable"); $("al-state").className = "badge failed"; set("al-note", reply.error); }
+    return;
+  }
+  const a = reply.alerts;
+  if (!a) return;
+  if (!a.configured) {
+    set("al-state", "Not set up"); $("al-state").className = "badge inactive"; $("al-body").hidden = true;
+    set("al-note", "Alerts are not set up on this server yet. On the server run: sudo tuxdeck-alerts setup. It asks where to send messages (Telegram or email) and tests them."); return;
+  }
+  set("al-state", "On"); $("al-state").className = "badge running"; set("al-note", "");
+  $("al-body").hidden = false;
+  set("al-channels", a.channels.length ? a.channels.map((c) => (c === "telegram" ? "Telegram" : "Email")).join(" and ") : "No channel is set up.");
+  if (!alertDraft || reply.action === "alerts" || reply.action === "alerts_set") alertDraft = { services: [...a.watch.services], disk: a.watch.disk, kinds: { ...a.kinds }, max: a.max_services };
+  drawAlerts();
+  if (reply.action === "alerts_set") set("al-msg", "Saved. The next check (within a minute) uses these settings.");
+  else if (reply.action === "alerts_test") set("al-msg", Object.entries(reply.results || {}).map(([k, v]) => `${k === "telegram" ? "Telegram" : "Email"}: ${v}`).join(" | ") || "No channel to test.");
+  else if (reply.action === "alerts_check") set("al-msg", "Check started. Any alert arrives within a few seconds.");
+  else if (reply.error) set("al-msg", reply.error);
+}
+$("al-add").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!alertDraft) return;
+  const name = $("al-svc").value.trim().replace(/\.service$/, "");
+  if (!/^[A-Za-z0-9:_.@-]{1,80}$/.test(name) || name.startsWith("-")) { set("al-msg", "A service name uses letters, digits and . _ - @ only."); return; }
+  if (alertDraft.services.length >= alertDraft.max) { set("al-msg", `${alertDraft.max} services is the most.`); return; }
+  if (!alertDraft.services.includes(name)) alertDraft.services.push(name);
+  $("al-svc").value = ""; set("al-msg", "Not saved yet: press Save changes."); drawAlerts();
+});
+$("al-save").addEventListener("click", () => {
+  const disk = Number($("al-disk").value);
+  if (!Number.isInteger(disk) || disk < 0 || disk > 99) { set("al-msg", "The disk limit is a whole number from 1 to 99, or 0 for off."); return; }
+  $("al-save").disabled = true; set("al-msg", "Saving...");
+  sendAdmin({ admin: "alerts_set", rules: { services: alertDraft.services, disk, kinds: alertDraft.kinds } });
+});
+$("al-test").addEventListener("click", () => { $("al-test").disabled = true; set("al-msg", "Sending..."); sendAdmin({ admin: "alerts_test" }); });
+$("al-check").addEventListener("click", () => { $("al-check").disabled = true; sendAdmin({ admin: "alerts_check" }); });
+
 function showSystem(info) {
   const rows = [["OS", info.os], ["Kernel", info.kernel], ["Architecture", info.arch],
     ["Processor", info.cpu_model || "-"], ["Private IP", info.address || "-"]];
@@ -924,6 +1124,7 @@ function summarise() {
   const alerts = failed.map((s) => `${s.name} has failed`);
   const ssh = ssh24;
   if (ssh && ssh.compromise_count) alerts.unshift("SSH login succeeded after repeated failures");
+  if (integrity && integrity.changes.length) alerts.unshift(`${integrity.changes.length} important file(s) changed`);
   if (ssh && ssh.brute_count) alerts.push(`Brute-force pattern from ${ssh.brute_count} address(es)`);
   for (const check of (security && security.checks) || []) {
     if (check.status === "fail") alerts.push(`Security check: ${check.title}`);
@@ -1014,6 +1215,8 @@ function update(next) {
   if (data.updates) { updates = data.updates; showUpdates(); if (security) showSecurity(); }
   if (data.security) { security = data.security; showSecurity(); }
   if (data.logs) { logs = data.logs.filter((line) => !line.startsWith("--")); showLogs(); }
+  if (data.integrity !== undefined) { integrity = data.integrity; showIntegrity(); }
+  fillUnits();
   drawCharts();
   summarise();
 }
@@ -1029,6 +1232,7 @@ document.querySelectorAll("nav [data-view]").forEach((button) => {
     if (button.dataset.view === "history") askHistory();
     if (button.dataset.view === "security" || button.dataset.view === "services") sendAdmin({ admin: "status" });
     if (button.dataset.view === "firewall") sendAdmin({ admin: "rules" });
+    if (button.dataset.view === "alerts") sendAdmin({ admin: "alerts" });
     if (button.dataset.view === "servers") checkServers();
     if (button.dataset.view === "files" && !fsPath) goFiles("");
     if (button.dataset.view === "disk" && !duPath) goDisk(fsHome || "/");
@@ -1105,6 +1309,7 @@ $("login").addEventListener("submit", (event) => {
     }
     if (reading.admin) { showAdmin(reading.admin); return; }
     if (reading.probe) { showServers(reading.probe); return; }
+    if (reading.logq) { showSearch(reading.logq); return; }
     if (reading.files) { onFiles(reading.files); return; }
     if (reading.idle) { idled = true; return; }
     if (reading.history) { showHistory(reading.history); return; }

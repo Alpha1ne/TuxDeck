@@ -79,6 +79,36 @@ small, and the web app, which is the exposed part, is the one that is sandboxed.
 - **What it does not cover:** SSH, `sudo`, or anything else on the server. It protects only the dashboard and its terminal.
 - **Clock:** codes depend on the server's clock being right. Keep time sync on (`timedatectl`).
 
+## Log search
+
+- Runs as the logged-in account (inside the bridge), so it can read only what that account may read from the journal. Without the `systemd-journal` group it says so.
+- The words are matched in Python; the only things passed to `journalctl` are a level number, a time range from a fixed list, and a unit name checked against `[A-Za-z0-9:_.@-]`. No shell is used.
+- Log lines can be written by local users (`logger`), so TuxDeck shows them as plain text, never as HTML. Downloaded CSV cells that start with `= + - @` get a leading quote so spreadsheets do not run them as formulas.
+- One search at a time, at most 20000 entries read and 300 shown, 15 second limit.
+
+## File integrity watch
+
+- A root systemd unit (`tuxdeck-integrity@scan.service`, hourly timer) reads a fixed list of files plus your own (`/etc/tuxdeck/integrity.paths`) and compares SHA-256, permissions, owner and link target with a saved baseline.
+  It has no network, can write only its own folder, and keeps the one capability needed to read any file.
+- `/var/lib/tuxdeck-integrity/baseline.json` is root-only. `report.json` is readable by every local user: it lists paths and the kind of change, never contents or hashes.
+- **Accept changes** (administrators only: sudo group and allowed to log in) makes the current files the new baseline. If an attacker is logged in as an administrator they can accept their own change, so check before accepting.
+- It detects changes, it does not prevent them. A change made and undone between two scans is missed, and an attacker with root can edit the baseline too. If the server was already tampered with when the first baseline was saved, the baseline is tampered too.
+- Program files (sudo, su, ssh and so on) change in normal updates. A change on a program is marked "probably a software update" only when the package database changed after the baseline; config files are never excused.
+
+## Alert rules from the dashboard
+
+- Only administrators (sudo group and allowed to log in) can read or change them, through the same root helper as firewall blocks.
+- The helper can change only the watched services, the disk limit and which alert types are on in `/etc/tuxdeck/alerts.conf`; everything else in that file is kept as it was. Tokens and passwords are never sent to the page.
+- Service names are checked (`[A-Za-z0-9:_.@-]`, at most 30) and the disk limit must be 0 to 99. The helper unit can now write to `/etc/tuxdeck`, and nowhere else outside the firewall folders.
+- "Send a test message" and "Check now" use the saved settings; they cannot send anything else anywhere.
+
+## Live numbers from other servers
+
+- Needs `sudo tuxdeck-metrics enable` on the other server. Its token only allows reading CPU, memory, disk and traffic numbers.
+- The token is kept in this browser (local storage), next to the server list. Anyone who can use this browser profile can read it; remove it with *Live data > Remove token*.
+- The check runs from this server, not from your browser. The token is sent **only** after the certificate is trusted by the system or equals the fingerprint you pinned. If the fingerprint differs, nothing is sent, not even a request.
+- A wrong token counts against the other server's `/metrics` limit (5 wrong tries block this address for a while), so the page stops sending a refused token until you change it.
+
 ## Sessions
 
 - **Idle logout:** the dashboard logs you out after **15 minutes** without use. It warns you in the last minute;
@@ -213,6 +243,8 @@ other commands or change unit files. Each change is written to the journal.
 - History is kept for 31 days. Anyone in `tuxdeck-users` can read it, including other users' load patterns.
 - A dashboard user in the `systemd-journal` or `adm` group can read the whole system journal, including
   other users' messages. Only add people you trust to those groups.
+- File integrity checks once an hour and only the listed files; it is an alarm for changes, not tamper-proof against root.
+- Live numbers for other servers use a token stored in this browser.
 - Two-factor is per account and optional; it cannot yet be required for everyone.
 - Someone who knows a username can lock that name out of the dashboard for 5 minutes by failing 20 logins.
   SSH is not affected.

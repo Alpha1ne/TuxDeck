@@ -454,6 +454,28 @@ class AdminRelayTests(unittest.TestCase):
         self.assertEqual((reply["action"], reply["can"], reply["backend"]), ("status", True, "nft"))
         self.assertEqual(self.admin.requests[0]["ip"], None)
 
+    def test_alert_rules_and_integrity_requests_reach_the_helper_with_the_real_user(self):
+        rules = '{"services": ["nginx"], "disk": 90, "kinds": {"new_port": true}}'
+        self.session.send_text('{"admin":"alerts_set","user":"root","rules":%s}' % rules)
+        reply = self.session.receive_json()["admin"]
+        self.assertEqual(reply["action"], "alerts_set")
+        self.assertEqual(self.admin.requests[-1]["user"], "deck")
+        self.assertEqual(self.admin.requests[-1]["rules"], {"services": ["nginx"], "disk": 90, "kinds": {"new_port": True}})
+        self.session.send_text('{"admin": "integrity_scan"}')
+        self.assertEqual(self.session.receive_json()["admin"]["action"], "integrity_scan")
+        self.assertEqual(self.admin.requests[-1]["action"], "integrity_scan")
+        self.assertNotIn("rules", self.admin.requests[-1])
+        self.assertEqual(self.helper.from_browser, [])
+
+    def test_rules_must_be_an_object_and_not_too_long(self):
+        before = len(self.admin.requests)
+        for message in ('{"admin":"alerts_set","rules":"x"}', '{"admin":"alerts_set","rules":[1]}',
+                        '{"admin":"alerts_set","rules":{"services":["%s"]}}' % ("a" * 4100)):
+            self.session.send_text(message)
+        self.session.send_text('{"admin": "status"}')
+        self.assertEqual(self.session.receive_json()["admin"]["action"], "status")
+        self.assertEqual(len(self.admin.requests), before + 1)
+
     def test_odd_requests_are_dropped_quietly(self):
         for message in ('{"admin": "reboot"}', '{"admin": "ban", "ip": 5}', '{"admin": "ban", "ip": "%s"}' % ("1" * 60),
                         '{"admin": ["ban"]}', '{"admin" nonsense'):

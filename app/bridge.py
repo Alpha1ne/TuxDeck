@@ -116,6 +116,24 @@ def logs():
     return run(["journalctl", "-p", "warning", "-n", "50", "--no-pager", "-o", "short"])
 
 
+INTEGRITY_REPORT = os.environ.get("TUXDECK_INTEGRITY_REPORT", "/var/lib/tuxdeck-integrity/report.json")
+
+
+def integrity_report():
+    """The last file integrity report (written by the root scan), trimmed for the page. None until the first scan."""
+    try:
+        with open(INTEGRITY_REPORT) as handle:
+            report = json.load(handle)
+        changes = [{"path": str(c["path"])[:200], "state": str(c.get("state", "changed"))[:10], "kind": str(c.get("kind", "config"))[:10],
+                    "what": [str(w)[:20] for w in c.get("what", [])][:4], "update": bool(c.get("update"))}
+                   for c in report.get("changes", [])[:200] if isinstance(c, dict) and "path" in c]
+        return {"time": int(report["time"]), "baseline_time": int(report.get("baseline_time", report["time"])),
+                "checked": int(report.get("checked", 0)), "first": bool(report.get("first")),
+                "more": int(report.get("more", 0)), "changes": changes}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def ports():
     """Listening TCP and UDP ports, or None if they could not be read."""
     lines = run(["ss", "-H", "-tuln"])
@@ -795,8 +813,125 @@ def probe_one(host, port, timeout=4):
     return result
 
 
+METRIC_LINE = re.compile(r"^([A-Za-z_:][A-Za-z0-9_:]*)(?:\{(.*)\})?\s+(\S+)\s*$")
+METRIC_LABEL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)="((?:[^"\\]|\\.)*)"')
+TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{24,200}$")
+PIN = re.compile(r"^[0-9a-f]{64}$")
+
+
+def parse_metrics(text):
+    """Prometheus text -> {name: [(labels dict, float)]}. Lines that do not parse are skipped."""
+    found = {}
+    for raw in text.splitlines():
+        if raw.startswith("#"):
+            continue
+        match = METRIC_LINE.match(raw)
+        if not match:
+            continue
+        try:
+            value = float(match.group(3))
+        except ValueError:
+            continue
+        labels = dict(METRIC_LABEL.findall(match.group(2) or ""))
+        found.setdefault(match.group(1), []).append((labels, value))
+    return found
+
+
+def metric_values(parsed, name):
+    return parsed.get(name, [])
+
+
+def summarise_metrics(first, second, seconds):
+    """Numbers for the Servers page from two /metrics readings taken `seconds` apart (CPU and traffic are counters)."""
+    def cpu(parsed):
+        modes = {labels.get("mode"): value for labels, value in metric_values(parsed, "tuxdeck_cpu_seconds_total")}
+        total = sum(modes.values())
+        return total - modes.get("idle", 0) - modes.get("iowait", 0), total
+
+    def traffic(parsed, direction):
+        return sum(v for labels, v in metric_values(parsed, "tuxdeck_network_bytes_total")
+                   if labels.get("direction") == direction and labels.get("interface") != "lo")
+
+    out = {}
+    busy1, total1 = cpu(first)
+    busy2, total2 = cpu(second)
+    if total2 > total1:
+        out["cpu"] = round(max(0.0, min(100.0, (busy2 - busy1) * 100 / (total2 - total1))), 1)
+    memory = {labels.get("type"): value for labels, value in metric_values(second, "tuxdeck_memory_bytes")}
+    if memory.get("total") and "available" in memory:
+        out["mem_total"], out["mem_used"] = int(memory["total"]), int(memory["total"] - memory["available"])
+        out["ram"] = round((memory["total"] - memory["available"]) * 100 / memory["total"], 1)
+    disks = {}
+    for labels, value in metric_values(second, "tuxdeck_disk_bytes"):
+        disks.setdefault(labels.get("mount", "?"), {})[labels.get("type")] = value
+    if disks:
+        mount = "/" if "/" in disks else max(disks, key=lambda m: disks[m].get("total", 0))
+        disk = disks[mount]
+        if disk.get("total"):
+            out["disk"] = round(disk.get("used", 0) * 100 / disk["total"], 1)
+            out["disk_mount"] = mount[:40]
+    load = metric_values(second, "tuxdeck_load1")
+    if load:
+        out["load"] = round(load[0][1], 2)
+    uptime = metric_values(second, "tuxdeck_uptime_seconds")
+    if uptime:
+        out["uptime"] = int(uptime[0][1])
+    info = metric_values(second, "tuxdeck_info")
+    if info:
+        out["hostname"] = re.sub(r"[^\x20-\x7e]", "?", info[0][0].get("hostname", ""))[:60]
+    if seconds > 0:
+        for key, direction in (("net_in", "receive"), ("net_out", "transmit")):
+            out[key] = max(0, round((traffic(second, direction) - traffic(first, direction)) / seconds))
+    return out
+
+
+def fetch_metrics(host, port, token, pin="", trusted=False, timeout=5):
+    """One GET /metrics with the bearer token. The token is sent only after the certificate is checked: either it
+    is trusted by the system, or its fingerprint equals the one the person pinned. Returns (parsed or None, error)."""
+    import hashlib
+    import ssl
+    context = ssl.create_default_context()
+    if not trusted:
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout) as raw, context.wrap_socket(raw, server_hostname=host) as tls:
+            if not trusted and hashlib.sha256(tls.getpeercert(True) or b"").hexdigest() != pin:
+                return None, "certificate"  # not the certificate the person pinned: send nothing
+            tls.settimeout(timeout)
+            tls.sendall(f"GET /metrics HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n"
+                        "Connection: close\r\nUser-Agent: tuxdeck-check\r\n\r\n".encode())
+            body = b""
+            while len(body) < 400000:
+                chunk = tls.recv(65536)
+                if not chunk:
+                    break
+                body += chunk
+    except (OSError, ssl.SSLError):
+        return None, "failed"
+    head, _, payload = body.partition(b"\r\n\r\n")
+    status = head.split(b" ", 2)[1:2]
+    code = int(status[0]) if status and status[0].isdigit() else 0
+    if code == 200:
+        return parse_metrics(payload.decode("utf-8", "replace")), ""
+    return None, {401: "token", 404: "off", 429: "limited"}.get(code, "failed")
+
+
+def live_numbers(host, port, token, pin, trusted, gap=1.5):
+    """{"metrics": {...}} or {"metrics_error": "..."} for one server (two readings, so CPU and traffic are rates)."""
+    first, error = fetch_metrics(host, port, token, pin, trusted)
+    if first is None:
+        return {"metrics_error": error}
+    started = time.monotonic()
+    time.sleep(gap)
+    second, error = fetch_metrics(host, port, token, pin, trusted)
+    if second is None:
+        return {"metrics_error": error}
+    return {"metrics": summarise_metrics(first, second, time.monotonic() - started)}
+
+
 def probe_servers(items):
-    """Check up to 20 {host, port} entries in parallel. Bad entries are skipped."""
+    """Check up to 20 {host, port} entries in parallel. Bad entries are skipped. An entry with a `token` (and, for a
+    self-signed server, the `pin` fingerprint the person accepted) also gets live numbers from its /metrics page."""
     wanted = []
     for item in items[:20] if isinstance(items, list) else []:
         try:
@@ -804,20 +939,27 @@ def probe_servers(items):
         except (KeyError, TypeError, ValueError):
             continue
         if isinstance(host, str) and HOST.match(host) and 1 <= port <= 65535:
-            wanted.append((host, port))
+            token, pin = item.get("token"), str(item.get("pin") or "").lower()
+            wanted.append((host, port, token if isinstance(token, str) and TOKEN.match(token) else "", pin if PIN.match(pin) else ""))
     results = [None] * len(wanted)
 
-    def work(i, host, port):
+    def work(i, host, port, token, pin):
         try:
-            results[i] = probe_one(host, port)
+            result = probe_one(host, port)
+            if token and result["up"] and result["tuxdeck"]:
+                if result["trusted"] or (pin and pin == result["fingerprint"]):
+                    result.update(live_numbers(host, port, token, pin, result["trusted"]))
+                else:
+                    result["metrics_error"] = "certificate"
+            results[i] = result
         except Exception:
             results[i] = {"host": host, "port": port, "up": False, "error": "failed"}
 
-    threads = [threading.Thread(target=work, args=(i, h, p), daemon=True) for i, (h, p) in enumerate(wanted)]
+    threads = [threading.Thread(target=work, args=(i, *w), daemon=True) for i, w in enumerate(wanted)]
     for t in threads:
         t.start()
     for t in threads:
-        t.join(12)
+        t.join(16)
     return [r for r in results if r]
 
 
@@ -832,7 +974,30 @@ def emit(message):
         sys.stdout.flush()
 
 
-def handle_requests(worker, state, timeout, history=None, files=None):
+LOG_SEARCH = threading.Lock()
+
+
+def start_log_search(module, request):
+    """Search the journal in a thread so the live readings keep flowing. One search at a time."""
+    if not module:
+        return
+    if not LOG_SEARCH.acquire(blocking=False):
+        emit({"logq": {"id": request.get("id") if isinstance(request, dict) else None, "entries": [], "scanned": 0,
+                       "truncated": False, "error": "Another search is still running. Try again in a moment."}})
+        return
+
+    def work():
+        try:
+            emit({"logq": module.search(request, can_read_journal())})
+        except Exception:
+            emit({"logq": {"id": None, "entries": [], "scanned": 0, "truncated": False, "error": "The search failed."}})
+        finally:
+            LOG_SEARCH.release()
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def handle_requests(worker, state, timeout, history=None, files=None, logsearch=None):
     """Wait up to `timeout` seconds, handling requests from the browser (one JSON line each):
     {"range": 7} for login history, {"history": 24} for the History page. Returns False when the
     browser has gone away."""
@@ -855,6 +1020,8 @@ def handle_requests(worker, state, timeout, history=None, files=None):
                 files.submit(request["fs"])
             elif "history" in request and history:
                 emit({"history": history.read(request["history"])})
+            elif "logq" in request:
+                start_log_search(logsearch, request["logq"])
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
     return True
@@ -899,6 +1066,7 @@ def main():
     worker, state = SecurityWorker(), {"buffer": b""}
     inventory = load_inventory()
     history = load_inventory("history")
+    logsearch = load_inventory("logsearch")
     files_module = load_inventory("files")
     files = files_module.Files(emit) if files_module and not once else None
     finder = InventoryWorker(inventory) if inventory and not once else None
@@ -919,7 +1087,7 @@ def main():
     while True:
         if once:
             time.sleep(1)
-        elif not handle_requests(worker, state, 2, history, files):
+        elif not handle_requests(worker, state, 2, history, files, logsearch):
             return
         data, previous = snapshot(previous)
         data["two_factor"] = os.environ.get("TUXDECK_2FA") == "1"  # set by the login helper
@@ -931,6 +1099,7 @@ def main():
             data["services"] = services()
             data["logs"] = logs()
             data["ports"] = ports()
+            data["integrity"] = integrity_report()
         if once:
             data["security"] = security_snapshot(1, hygiene())
         elif worker.version != shown:  # new login history or checks are ready

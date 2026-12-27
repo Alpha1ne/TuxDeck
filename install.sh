@@ -49,11 +49,13 @@ chmod 644 "$CERTS/cert.pem"
 install -m 644 "$SRC/pam/$PAM_FILE" /etc/pam.d/tuxdeck
 cp "$SRC/tuxdeck.service" "$SRC/tuxdeck-session.socket" "$SRC/tuxdeck-session@.service" \
    "$SRC/tuxdeck-alerts.service" "$SRC/tuxdeck-alerts.timer" "$SRC/tuxdeck-history.service" \
-   "$SRC/tuxdeck-admin.socket" "$SRC/tuxdeck-admin@.service" "$SRC/tuxdeck-admin-restore.service" /etc/systemd/system/
+   "$SRC/tuxdeck-admin.socket" "$SRC/tuxdeck-admin@.service" "$SRC/tuxdeck-admin-restore.service" \
+   "$SRC/tuxdeck-integrity@.service" "$SRC/tuxdeck-integrity.timer" /etc/systemd/system/
 install -m 755 "$SRC/tuxdeck-alerts" /usr/local/bin/tuxdeck-alerts
 install -m 755 "$SRC/tuxdeck-https" /usr/local/bin/tuxdeck-https
 install -m 755 "$SRC/tuxdeck-metrics" /usr/local/bin/tuxdeck-metrics
 install -m 755 "$SRC/tuxdeck-2fa" /usr/local/bin/tuxdeck-2fa
+install -m 755 "$SRC/tuxdeck-integrity" /usr/local/bin/tuxdeck-integrity
 install -d -m 700 -o root -g root /etc/tuxdeck/2fa
 systemctl daemon-reload
 systemctl enable tuxdeck-session.socket
@@ -61,6 +63,8 @@ systemctl restart tuxdeck-session.socket
 systemctl enable tuxdeck-admin.socket tuxdeck-admin-restore.service
 systemctl restart tuxdeck-admin.socket
 systemctl enable tuxdeck-history
+systemctl enable --now tuxdeck-integrity.timer
+systemctl start --no-block tuxdeck-integrity@scan.service  # save the first baseline now
 systemctl restart tuxdeck-history
 systemctl enable tuxdeck
 systemctl restart tuxdeck

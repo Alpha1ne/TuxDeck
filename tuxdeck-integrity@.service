@@ -1,0 +1,33 @@
+[Unit]
+Description=TuxDeck file integrity watch (%i)
+
+[Service]
+Type=oneshot
+# Runs as root only to be able to read files such as /etc/shadow. It cannot write anywhere but its own folder,
+# has no network, and keeps just the one capability needed to read any file.
+ExecStart=/usr/bin/python3 -I /opt/tuxdeck/app/integrity.py %i
+StateDirectory=tuxdeck-integrity
+StateDirectoryMode=0755
+UMask=0022
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+SystemCallArchitectures=native

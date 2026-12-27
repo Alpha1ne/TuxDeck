@@ -45,7 +45,9 @@ STATE = os.environ.get("TUXDECK_ALERTS_STATE", "/var/lib/tuxdeck-alerts/state.js
 GROUP = "tuxdeck-alerts"
 COOLDOWN = 6 * 3600     # remind about a still-active attacker every 6 hours
 MAX_LINES = 15          # lines in one message; the rest are counted
-KINDS = ("brute_force", "login_after_failures", "new_port", "failed_sudo")
+KINDS = ("brute_force", "login_after_failures", "new_port", "failed_sudo", "file_changes")
+INTEGRITY_REPORT = os.environ.get("TUXDECK_INTEGRITY_REPORT", "/var/lib/tuxdeck-integrity/report.json")
+SENSITIVE_FILES = re.compile(r"/(passwd|shadow|gshadow|group|sudoers(\.d/.*)?|authorized_keys|sshd_config(\.d/.*)?|ld\.so\.preload)$")
 SERVICE_NAME = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}$")
 MAX_WATCHED = 30
 
@@ -223,7 +225,7 @@ def notify(parser, subject, text):
 
 # ---------------------------------------------------------------- what to alert about
 
-def find_events(now, state, ssh, ports, sudo, settings, service_states=None, disks=None):
+def find_events(now, state, ssh, ports, sudo, settings, service_states=None, disks=None, integrity=None):
     """Decide what is new. Pure function: returns (events, new_state), where each event is
     (severity, text). `sudo` is (names of users with failed attempts, newest timestamp) or None.
     `service_states` is {name: (load_state, active_state)} for watched services and `disks` is
@@ -296,8 +298,35 @@ def find_events(now, state, ssh, ports, sudo, settings, service_states=None, dis
     for path, percent, free, limit in (disks or []):
         once(f"disk:{path}", 86400, "warning", f"Disk {clean(path)} is {percent}% full ({clean(free)} free, limit {limit}%).")
 
+    listed = integrity.get("changes") if isinstance(integrity, dict) else None
+    changes = [c for c in listed if isinstance(c, dict) and isinstance(c.get("path"), str)] if isinstance(listed, list) else []
+    if settings.get("file_changes") and changes:
+        digest = "|".join(sorted(f"{c['path']}:{c.get('state')}:{','.join(map(str, c.get('what', [])))}" for c in changes))
+        names = ", ".join(f"{clean(c['path'], 70)} ({clean(', '.join(map(str, c.get('what', []))), 40)})" for c in changes[:5])
+        more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
+        sensitive = any(SENSITIVE_FILES.search(c["path"]) and not c.get("update") for c in changes)
+        once("fim:" + str(hash_text(digest)), 86400, "critical" if sensitive else "warning",
+             f"File integrity: {len(changes)} watched file(s) changed: {names}{more}. Review them on the Security page; "
+             "if you made the change, press Accept changes there.")
+
     state["sent"], state["last_run"] = sent, now
     return events, state
+
+
+def hash_text(text):
+    """A short stable number for a string (Python's own hash() changes on every start)."""
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def read_integrity(path=None):
+    """The file integrity report, or None if there is none (the watch has not run yet)."""
+    try:
+        with open(path or INTEGRITY_REPORT) as handle:
+            report = json.load(handle)
+        return report if isinstance(report, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def format_message(host, events):
@@ -379,7 +408,8 @@ def run_once():
             sudo = ([], since)
     watch = watch_from(parser)
     states = {name: service_state(bridge, name) for name in watch["services"]}
-    events, new_state = find_events(now, state, ssh, ports, sudo, settings, states, full_disks(watch["disk"]))
+    events, new_state = find_events(now, state, ssh, ports, sudo, settings, states, full_disks(watch["disk"]),
+                                  read_integrity() if settings["file_changes"] else None)
     if events:
         subject, text = format_message(socket.gethostname(), events)
         results = notify(parser, subject, text)
@@ -448,7 +478,8 @@ def setup():
         ("brute_force", "Repeated failed SSH logins from one address"),
         ("login_after_failures", "An SSH login that worked after many failures"),
         ("new_port", "A new listening port"),
-        ("failed_sudo", "Failed sudo attempts"))}
+        ("failed_sudo", "Failed sudo attempts"),
+        ("file_changes", "Changes to important files (passwords, sudo, SSH keys, cron)"))}
     old = read_config()
     if old is not None and old.has_section("watch"):
         data["watch"] = dict(old["watch"])  # keep the services and disk limit chosen earlier

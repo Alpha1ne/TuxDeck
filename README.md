@@ -107,7 +107,10 @@ Shown with sample data.
   server's. Every block is listed and can be undone, and survives a reboot
 - History for 24 hours, 7 days or 30 days, with CSV, JSON and a printable **HTML report** for reports
 - A rotating 3D globe marking the countries failed logins come from (offline lookup)
-- Alerts by Telegram or email for brute force, a login after failures, a new open port and failed `sudo`
+- Alerts by Telegram or email for brute force, a login after failures, a new open port, failed `sudo` and changed important files, edited on the **Alerts** page
+- **File integrity watch** for passwd, shadow, sudoers, SSH keys, cron and more, with Scan now and Accept changes
+- **Log search** across the whole journal by words, level, service and time, with CSV download
+- Optional **two-factor login** with any authenticator app (recommended)
 
 **Access and safety**
 - Log in with a Linux username and password (checked by PAM, as Cockpit does); only members of the group
@@ -168,7 +171,7 @@ The installer prints the certificate fingerprint; see [SECURITY.md](SECURITY.md#
 
 ### Upgrading
 
-Run `git pull` and `sudo bash install.sh` again (or install the newer `.deb`). **From 0.9.x:** only members of
+Run `git pull` and `sudo bash install.sh` again (or install the newer `.deb`). The installer also adds the hourly file integrity timer. **From 0.9.x:** only members of
 `tuxdeck-users` can log in now, so add your existing login users: `sudo usermod -aG tuxdeck-users <username>`.
 
 ## Usage
@@ -228,6 +231,47 @@ Limits: a normal user cannot see which process owns a port, so ports are matched
 and another program on the same port would look the same. Tools that are not in the built-in list
 (`app/inventory.py`, `CATALOG`) only appear under "Software added by people". TuxDeck does not add anyone
 to the `docker` group, because that group is as powerful as root.
+
+## Log search
+
+![Log search](docs/log-search.png)
+
+**Logs > Search the journal** looks through the whole journal, not just the last 50 lines. Type words (all must appear, any case; put `-` before a word to leave
+out lines with it), pick a level, a service and a time range from 1 hour to 30 days, and press Search. Matches are highlighted and **Download CSV** saves them.
+You see only what your own account may read; add it to the `systemd-journal` group to see everything.
+
+## File integrity watch
+
+![File integrity](docs/file-integrity.png)
+
+On the Security page, **File integrity** tells you when an important file changes: `/etc/passwd`, `/etc/shadow`, sudoers, SSH settings and
+`authorized_keys`, cron, PAM, your systemd units and a few key programs. The first scan (a few minutes after install) saves a baseline; a root timer then compares every hour.
+Each change shows as Changed, New or Removed. If you made the change, press **Accept changes**; if not, find out who did. **Scan now** checks at once.
+
+| Command (on the server) | What it does |
+|---|---|
+| `sudo tuxdeck-integrity status` | Shows the last result |
+| `sudo tuxdeck-integrity scan` | Checks now |
+| `sudo tuxdeck-integrity accept` | Makes the files as they are now the new baseline |
+| `tuxdeck-integrity list` | Lists the paths being watched |
+
+Add your own paths (one per line, `*` allowed) to `/etc/tuxdeck/integrity.paths`. With alerts set up you also get a Telegram or email message about changes.
+
+## Alerts page
+
+![Alerts page](docs/alerts.png)
+
+**Alerts** shows where alerts go and lets you choose what they cover: SSH brute force, a login after many failures, new ports, failed sudo, changed files, the services to watch
+and the disk limit. **Send a test message** and **Check now** are there too. Setting up Telegram or email (which needs tokens) stays on the server: `sudo tuxdeck-alerts setup`.
+You need an account in the `sudo` group to change anything.
+
+## Live numbers for your other servers
+
+![Servers with live numbers](docs/servers-live.png)
+
+On the **Servers** page, a row with a TuxDeck server has **Add live data**. On that other server run `sudo tuxdeck-metrics enable` once, then `sudo tuxdeck-metrics show`, and paste the token.
+CPU, memory, disk and load then update every 10 seconds. The token only reads those numbers, is kept in this browser, and is sent only when the other server's certificate is trusted
+(for example a DuckDNS one) or you have pinned its fingerprint.
 
 ## Two-factor login (optional, recommended)
 
@@ -409,6 +453,8 @@ The full explanation is in [SECURITY.md](SECURITY.md). In short:
 | `tests/` | Tests: `python3 -m unittest discover tests` (the web server tests need `pip install fastapi httpx` and are skipped without them) |
 | `app/bridge.py` | Collects system information |
 | `app/terminal.py` | Runs the shell for the web terminal |
+| `app/logsearch.py` | Journal search for the Logs page |
+| `app/integrity.py` | File integrity watch (`tuxdeck-integrity` command, hourly timer) |
 | `app/totp.py` | Two-factor codes and their storage (`tuxdeck-2fa` is the recovery command) |
 | `app/alerts.py` | Telegram and email alerts (`tuxdeck-alerts` command) |
 | `app/geo.py` | Offline country lookup |
@@ -452,8 +498,8 @@ Update later with `sudo apt update && sudo apt upgrade`.
 ## Roadmap
 
 - Publish the APT repository
-- Start, stop and restart for approved services
-- Two-factor login
+- A "required two-factor" switch for every account
+- Live numbers for other servers without pasting tokens
 - Offline IPv6 country lookup
 
 ## License

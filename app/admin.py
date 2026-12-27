@@ -4,10 +4,11 @@
 systemd starts this as root for each connection to /run/tuxdeck-admin.sock. Only the TuxDeck web service
 (user `tuxdeck`) can open that socket. It reads ONE JSON line and answers with ONE JSON line:
 
-    {"action": "status" | "rules" | "ban" | "unban" | "start" | "stop" | "restart", "unit": "name.service", "user": "<logged-in user>", "ip": "<address>", "client": "<browser address>"}
+    {"action": "status" | "rules" | "ban" | "unban" | "start" | "stop" | "restart" | "alerts" | "alerts_set" | "alerts_test" | "alerts_check" | "integrity_scan" | "integrity_accept", "unit": "name.service", "user": "<logged-in user>", "ip": "<address>", "client": "<browser address>"}
 
 start, stop and restart act on one systemd service, never on TuxDeck itself or on services whose loss would lock
-the server (ssh, networking, dbus, systemd, login). It does nothing else. It cannot run a command, read a file or open a shell for the caller. Every address is
+the server (ssh, networking, dbus, systemd, login). The alert actions read or change only the watched services, disk limit and alert types in /etc/tuxdeck/alerts.conf (never the tokens),
+send a test message, or start the alert check; the integrity actions start the file check unit. It does nothing else. It cannot run a command, read a file or open a shell for the caller. Every address is
 parsed with the `ipaddress` module before any command is built, commands are run without a shell, and the
 user must be an administrator (group sudo, admin or wheel) who is also allowed to log in to TuxDeck.
 `admin.py restore` re-applies saved blocks after a reboot. Standard library only.
@@ -35,6 +36,9 @@ USER = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
 COMMENT = "tuxdeck-ban"
 UNIT = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}\.service$")
 SERVICE_ACTIONS = ("start", "stop", "restart")
+ALERT_ACTIONS = ("alerts", "alerts_set", "alerts_test", "alerts_check")
+INTEGRITY_ACTIONS = ("integrity_scan", "integrity_accept")
+ALERTS_FILE = os.environ.get("TUXDECK_ALERTS_MODULE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "alerts.py"))
 RULE = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
 # Services the dashboard will not touch: its own, remote access, networking and the parts of systemd.
 PROTECTED = re.compile(r"^(tuxdeck.*|ssh|sshd|openssh.*|dbus.*|systemd-.*|user@.*|user-runtime-dir@.*|getty.*|serial-getty.*|"
@@ -274,15 +278,95 @@ def control_service(action, unit, user):
     return {"ok": True, "can": True, "service": unit, "action": action}
 
 
+def load_alerts():
+    """The alert settings code lives next to this file; isolated mode has no import path, so load it by path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tuxdeck_alerts_rules", ALERTS_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def alerts_summary(alerts):
+    """What the Alerts screen shows. Never includes tokens or passwords."""
+    parser = alerts.read_config()
+    if parser is None:
+        return {"configured": False}
+    return {"configured": True, "watch": alerts.watch_from(parser), "kinds": alerts.settings_from(parser),
+            "channels": [name for name in ("telegram", "email") if parser.has_section(name)],
+            "max_services": alerts.MAX_WATCHED}
+
+
+def alerts_action(action, request, user):
+    alerts = load_alerts()
+    if action == "alerts":
+        return {"ok": True, "can": True, "alerts": alerts_summary(alerts)}
+    parser = alerts.read_config()
+    if parser is None:
+        raise AdminError("Alerts are not set up yet. On the server run: sudo tuxdeck-alerts setup")
+    if action == "alerts_check":
+        process = run(["systemctl", "start", "--no-block", "--no-ask-password", "--", "tuxdeck-alerts.service"])
+        if process.returncode != 0:
+            raise AdminError(f"Could not start the check: {first_line(process)}")
+        return {"ok": True, "can": True, "alerts": alerts_summary(alerts), "started": True}
+    if action == "alerts_test":
+        results = alerts.notify(parser, "[TuxDeck] Test message", f"This is a test sent from the dashboard by {user}. If you can read it, alerts work.")
+        log(f"alert test for {user}: " + ", ".join(f"{k}={'sent' if v is None else 'failed'}" for k, v in results.items()))
+        return {"ok": True, "can": True, "alerts": alerts_summary(alerts),
+                "results": {k: ("sent" if v is None else alerts.clean(v, 160)) for k, v in results.items()}}
+    rules = request.get("rules")
+    if not isinstance(rules, dict):
+        raise AdminError("Unknown request.")
+    names = rules.get("services", [])
+    if not isinstance(names, list) or len(names) > alerts.MAX_WATCHED:
+        raise AdminError(f"Watch at most {alerts.MAX_WATCHED} services.")
+    services = []
+    for raw in names:
+        name = alerts.clean_service(raw) if isinstance(raw, str) else None
+        if not name:
+            raise AdminError("A service name may use letters, digits and . _ - @ only.")
+        if name not in services:
+            services.append(name)
+    disk = rules.get("disk", 0)
+    if not isinstance(disk, int) or isinstance(disk, bool) or not 0 <= disk <= 99:
+        raise AdminError("The disk limit is a number from 1 to 99, or 0 for off.")
+    kinds = rules.get("kinds", {})
+    if not isinstance(kinds, dict) or any(k not in alerts.KINDS or not isinstance(v, bool) for k, v in kinds.items()):
+        raise AdminError("Unknown alert type.")
+    data = {section: dict(parser[section]) for section in parser.sections()}
+    data["watch"] = {"services": ", ".join(services), "disk_percent": str(disk)}
+    data.setdefault("alerts", {}).update({k: "yes" if v else "no" for k, v in kinds.items()})
+    try:
+        alerts.write_config(data)
+    except OSError as error:
+        raise AdminError(f"Could not save the settings: {error.__class__.__name__}") from None
+    log(f"alert rules changed by {user}: services={services} disk={disk} kinds={kinds}")
+    return {"ok": True, "can": True, "alerts": alerts_summary(alerts)}
+
+
+def integrity_action(action, user):
+    """Ask systemd to run the integrity scan (as root, in its own sandbox). Returns at once."""
+    unit = "tuxdeck-integrity@scan.service" if action == "integrity_scan" else "tuxdeck-integrity@accept.service"
+    process = run(["systemctl", "start", "--no-block", "--no-ask-password", "--", unit])
+    if process.returncode != 0:
+        raise AdminError(f"Could not start the file check: {first_line(process)}")
+    log(f"{action} for {user}")
+    return {"ok": True, "can": True, "started": True}
+
+
 def handle(request, now=None):
     action, user = request.get("action"), request.get("user")
-    if action not in ("status", "ban", "unban", "rules") + SERVICE_ACTIONS:
+    if action not in ("status", "ban", "unban", "rules") + SERVICE_ACTIONS + ALERT_ACTIONS + INTEGRITY_ACTIONS:
         raise AdminError("Unknown request.")
     if not is_admin(user):
         return {"ok": True, "can": False,
                 "error": "Blocking addresses and controlling services need an account in the sudo group that may log in to TuxDeck."}
     if action == "rules":
         return {"ok": True, "can": True, "firewall": firewall_rules()}
+    if action in ALERT_ACTIONS:
+        return alerts_action(action, request, user)
+    if action in INTEGRITY_ACTIONS:
+        return integrity_action(action, user)
     if action in SERVICE_ACTIONS:
         return control_service(action, clean_unit(request.get("unit")), user)
     bans = load()
@@ -333,7 +417,7 @@ def check_caller():
 def serve():
     try:
         check_caller()
-        line = sys.stdin.buffer.readline(2048)
+        line = sys.stdin.buffer.readline(8192)
         reply = handle(json.loads(line))
     except AdminError as error:
         reply = {"ok": False, "error": str(error)}

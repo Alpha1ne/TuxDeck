@@ -19,7 +19,8 @@ from . import geo, metrics
 BASE = Path(__file__).resolve().parent.parent
 HELPER = os.environ.get("TUXDECK_SOCKET", "/run/tuxdeck.sock")
 ADMIN_HELPER = os.environ.get("TUXDECK_ADMIN_SOCKET", "/run/tuxdeck-admin.sock")  # blocks addresses, see admin.py
-ADMIN_ACTIONS = ("status", "rules", "ban", "unban", "start", "stop", "restart")
+ADMIN_ACTIONS = ("status", "rules", "ban", "unban", "start", "stop", "restart",
+                 "alerts", "alerts_set", "alerts_test", "alerts_check", "integrity_scan", "integrity_accept")
 WINDOW = 300               # seconds that a failed login is remembered
 MAX_FAILURES = 5           # failed logins per address (an IPv6 /64 counts as one address)
 MAX_NAME_FAILURES = 20     # failed logins for one typed username, from anywhere
@@ -269,13 +270,15 @@ async def run_until_first_ends(*coroutines):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def ask_admin(action, ip, user, client, unit=None):
+async def ask_admin(action, ip, user, client, unit=None, rules=None):
     """Pass one request to the firewall helper (a separate program with the rights this server lacks)."""
     gone = {"ok": action in ("status", "rules"), "can": False,
             "error": "The firewall helper is not running (systemctl status tuxdeck-admin.socket)."}
     body = {"action": action, "ip": ip, "user": user, "client": client}
     if unit is not None:
         body["unit"] = unit
+    if rules is not None:
+        body["rules"] = rules
     request = json.dumps(body).encode() + b"\n"
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(ADMIN_HELPER), 5)
@@ -291,21 +294,22 @@ async def ask_admin(action, ip, user, client, unit=None):
         writer.close()
     if not isinstance(reply, dict):
         return {"ok": False, "error": "The firewall helper did not answer."}
-    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action", "firewall") if k in reply}
+    return {k: reply[k] for k in ("ok", "can", "error", "backend", "bans", "note", "service", "action", "firewall", "alerts", "results", "started") if k in reply}
 
 
 async def relay_admin(ws, message):
     """The page asked for {"admin": "status" | "ban" | "unban", "ip": "..."}; answer it here, not in the bridge."""
     try:
         request = json.loads(message)
-        action, ip, unit = request.get("admin"), request.get("ip"), request.get("unit")
+        action, ip, unit, rules = request.get("admin"), request.get("ip"), request.get("unit"), request.get("rules")
     except (ValueError, AttributeError):
         return
     if action not in ADMIN_ACTIONS or not (ip is None or isinstance(ip, str) and len(ip) <= 45) \
-            or not (unit is None or isinstance(unit, str) and len(unit) <= 90):
+            or not (unit is None or isinstance(unit, str) and len(unit) <= 90) \
+            or not (rules is None or isinstance(rules, dict)):
         return
-    reply = await ask_admin(action, ip, ws.state.user, ws.client.host, unit)
-    if action != "status":
+    reply = await ask_admin(action, ip, ws.state.user, ws.client.host, unit, rules)
+    if action not in ("status", "alerts"):
         log.info("%s %r by %r from %s: %s", action, ip or unit, ws.state.user, ws.client.host, "done" if reply.get("ok") else reply.get("error"))
     await ws.send_text(json.dumps({"admin": {**reply, "action": action, "ip": ip, "unit": unit}}))
 
@@ -336,7 +340,8 @@ async def serve_dashboard(ws):
             last_active = time.monotonic()  # the page only sends messages while someone is using it
             # Most requests are tiny. The server list is longer, file requests carry paths, and an upload piece is about 48 KB.
             limit_here = (70000 if message.startswith('{"fs":{"op":"put"') else 9000 if message.startswith('{"fs"')
-                          else 2500 if message.startswith('{"probe"') else 200)
+                          else 12000 if message.startswith('{"probe"') else 500 if message.startswith('{"logq"')
+                          else 4000 if message.startswith('{"admin":"alerts_set"') else 200)
             if message != PING and len(message) <= limit_here and "\n" not in message:
                 if message.startswith('{"admin"'):
                     await relay_admin(ws, message)
