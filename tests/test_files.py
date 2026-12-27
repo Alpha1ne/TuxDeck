@@ -186,3 +186,25 @@ class Transfer(Fs):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PipeDownload(unittest.TestCase):
+    def test_a_named_pipe_is_refused_instead_of_hanging(self):
+        import os, tempfile, threading
+        folder = tempfile.mkdtemp()
+        pipe = os.path.join(folder, "p")
+        os.mkfifo(pipe)
+        out = []
+        worker = files.Files(out.append)
+        result = {}
+
+        def go():
+            try:
+                worker.handle("get", {"path": pipe, "id": "x"})
+            except Exception as error:
+                result["error"] = error
+        thread = threading.Thread(target=go, daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive(), "download of a pipe hung")
+        self.assertIsInstance(result.get("error"), files.FsError)

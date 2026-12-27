@@ -782,7 +782,7 @@ class SlowWorker(threading.Thread):
 
 
 # ---- Servers page: check other TuxDeck servers (the page keeps the list; this only looks, as the logged-in user).
-HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")
+HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\Z")
 
 
 def probe_one(host, port, timeout=4):
@@ -815,8 +815,8 @@ def probe_one(host, port, timeout=4):
 
 METRIC_LINE = re.compile(r"^([A-Za-z_:][A-Za-z0-9_:]*)(?:\{(.*)\})?\s+(\S+)\s*$")
 METRIC_LABEL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)="((?:[^"\\]|\\.)*)"')
-TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{24,200}$")
-PIN = re.compile(r"^[0-9a-f]{64}$")
+TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{24,200}\Z")
+PIN = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 def parse_metrics(text):

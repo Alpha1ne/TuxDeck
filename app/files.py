@@ -229,7 +229,9 @@ class Files(threading.Thread):
     def download(self, request):
         path = clean_path(request.get("path"))
         ident = str(request.get("id", ""))[:40]
-        with open(path, "rb") as handle:
+        # O_NONBLOCK so that a named pipe cannot make open() wait forever; only normal files are read
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(descriptor, "rb") as handle:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise FsError("Only normal files can be downloaded.")

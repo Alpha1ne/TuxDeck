@@ -95,3 +95,10 @@ class Searching(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HostileInput(unittest.TestCase):
+    def test_non_text_fields_are_refused_not_crashed_on(self):
+        for bad in ({"level": []}, {"level": {}}, {"since": {"a": 1}}, {"since": ["24h"]}, {"unit": "a b"}, {"unit": "-x"}):
+            request, error = logsearch.clean_request(bad)
+            self.assertTrue(error, bad)

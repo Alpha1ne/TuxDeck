@@ -417,6 +417,9 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 
 The full explanation is in [SECURITY.md](SECURITY.md). In short:
 
+- **Status: beta.** Version 0.22.1 had a static scan, a dependency audit and fuzzing of the root helper and parsers (60,000+ hostile requests, no command injection).
+  It has **not** had an independent audit or a penetration test. Run it behind a firewall or VPN, turn on two-factor, and read the limits in SECURITY.md first.
+
 - Only members of `tuxdeck-users` can log in. Root and `nologin` accounts are refused, and every kind of
   failure gives the same message after about the same delay.
 - Passwords are checked by PAM and are never stored or logged.

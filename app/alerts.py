@@ -48,7 +48,7 @@ MAX_LINES = 15          # lines in one message; the rest are counted
 KINDS = ("brute_force", "login_after_failures", "new_port", "failed_sudo", "file_changes")
 INTEGRITY_REPORT = os.environ.get("TUXDECK_INTEGRITY_REPORT", "/var/lib/tuxdeck-integrity/report.json")
 SENSITIVE_FILES = re.compile(r"/(passwd|shadow|gshadow|group|sudoers(\.d/.*)?|authorized_keys|sshd_config(\.d/.*)?|ld\.so\.preload)$")
-SERVICE_NAME = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}$")
+SERVICE_NAME = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}\Z")
 MAX_WATCHED = 30
 
 

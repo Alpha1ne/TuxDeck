@@ -252,6 +252,16 @@ other commands or change unit files. Each change is written to the journal.
   and refused after 5 in 5 minutes.
 - Watched-service alerts use `systemctl show`, which needs no privileges; they only read state.
 
+## Checks done for 0.22.1
+
+- Static scan (bandit) and a dependency audit (pip-audit): nothing serious.
+- The admin helper was fuzzed with 60,000 hostile requests (odd types, option-like text, newlines, huge strings): no command injection,
+  no crash other than clean refusals. Name checks now reject a trailing newline.
+- File downloads refuse named pipes without waiting on them. Log search refuses non-text fields.
+- Static file paths (`..`, encoded, backslash) were tried against the web server: all 404.
+- **Not done:** an independent audit, a penetration test of a live install, and a run of the root helpers under the real systemd sandbox on several distros.
+  Treat TuxDeck as beta software and keep it behind a firewall or VPN with two-factor on.
+
 ## Known limitations
 
 - ATT&CK tags are heuristics from SSH log lines. They point at things to look at; they are not proof.

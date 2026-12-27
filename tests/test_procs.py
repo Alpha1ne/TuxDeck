@@ -248,3 +248,11 @@ class RealHandle(unittest.TestCase):
         finally:
             if child.poll() is None:
                 child.kill()
+
+
+class StrictNames(unittest.TestCase):
+    def test_trailing_newline_is_not_accepted_in_unit_or_user_names(self):
+        self.assertIsNone(admin.UNIT.match("x.service\n"))
+        self.assertIsNotNone(admin.UNIT.match("x.service"))
+        self.assertIsNone(admin.USER.match("deck\n"))
+        self.assertIsNotNone(admin.USER.match("deck"))

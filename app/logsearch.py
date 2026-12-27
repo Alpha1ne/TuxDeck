@@ -14,7 +14,7 @@ import time
 
 LEVELS = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
 RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
-UNIT = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}$")
+UNIT = re.compile(r"^[A-Za-z0-9:_.@-]{1,80}\Z")
 SCAN_LIMIT = 20000       # most journal entries read for one search
 SHOW_LIMIT = 300         # most matches sent back
 MESSAGE_LIMIT = 600      # characters kept per message
@@ -43,10 +43,10 @@ def clean_request(request):
     if not isinstance(request, dict):
         return None, "Bad request."
     level = request.get("level", "warning")
-    if level not in LEVELS:
+    if not isinstance(level, str) or level not in LEVELS:
         return None, "Unknown level."
     since = request.get("since", "24h")
-    if since not in RANGES:
+    if not isinstance(since, str) or since not in RANGES:
         return None, "Unknown time range."
     unit = str(request.get("unit") or "").strip()
     if unit and not UNIT.match(unit):
