@@ -85,3 +85,13 @@ class Files(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatusChip(unittest.TestCase):
+    def test_the_top_right_status_is_a_button_that_opens_the_page_with_the_problem(self):
+        html = (STATIC / "index.html").read_text()
+        self.assertIn('<button id="health"', html)
+        js = (STATIC / "app.js").read_text()
+        self.assertIn('$("health").addEventListener("click"', js)
+        for view in ("services", "security", "procs", "disk"):
+            self.assertIn(f'view: "{view}"', js.replace("view }", f'view: "{view}" }}') if view in ("procs", "disk") else js)

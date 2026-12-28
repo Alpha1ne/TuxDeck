@@ -22,6 +22,7 @@ import time
 
 STATE = os.environ.get("TUXDECK_INTEGRITY_STATE", "/var/lib/tuxdeck-integrity")
 EXTRA = os.environ.get("TUXDECK_INTEGRITY_PATHS", "/etc/tuxdeck/integrity.paths")
+DPKG_INFO = os.environ.get("TUXDECK_DPKG_INFO", "/var/lib/dpkg/info")
 PACKAGE_DBS = ("/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/lib/rpm/Packages", "/var/lib/pacman/local")
 MAX_FILES = 3000
 MAX_CHANGES = 200
@@ -147,6 +148,74 @@ def package_manager_ran_since(moment):
     return False
 
 
+def dpkg_index(info=None):
+    """{path: package} for every file dpkg installed. Built only when something changed."""
+    info = info or DPKG_INFO
+    index = {}
+    for listing in glob.glob(os.path.join(info, "*.list")):
+        package = os.path.basename(listing)[:-5]
+        try:
+            with open(listing, errors="replace") as handle:
+                for line in handle:
+                    index[line.rstrip("\n")] = package
+        except OSError:
+            continue
+    return index
+
+
+def package_checksums(package, info=None):
+    """{path: md5} from the package's own md5sums file (paths start with '/')."""
+    info = info or DPKG_INFO
+    sums = {}
+    for name in (package + ".md5sums", package.split(":")[0] + ".md5sums"):
+        try:
+            with open(os.path.join(info, name), errors="replace") as handle:
+                for line in handle:
+                    digest, _, rel = line.rstrip("\n").partition("  ")
+                    if len(digest) == 32 and rel:
+                        sums["/" + rel] = digest
+            break
+        except OSError:
+            continue
+    return sums
+
+
+def md5_of(path):
+    digest = hashlib.md5(usedforsecurity=False)
+    try:
+        with open(path, "rb") as handle:
+            digest.update(handle.read(MAX_HASHED))
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def split_package_updates(changes, info=None):
+    """Separate changes that exactly match what the distribution package ships (a normal update) from the rest.
+
+    A changed file whose contents equal the checksum its package records is the package's own file, so it is no
+    cause for alarm. A file that differs from its package (edited by hand, or tampered with) stays in the list.
+    Returns (still_changed, verified_paths). Only content changes of files dpkg owns are considered."""
+    if not changes or not os.path.isdir(info or DPKG_INFO):
+        return changes, []
+    index, sums, kept, verified = dpkg_index(info), {}, [], []
+    for row in changes:
+        path = row["path"]
+        real = os.path.realpath(path)
+        owner = next((index[c] for c in dict.fromkeys((path, real, real.replace("/usr/", "/", 1), "/usr" + real)) if c in index), None)
+        if owner is None or row["state"] == "removed" or (row["state"] != "new" and row["what"] != ["contents"]):
+            kept.append(row)
+            continue
+        if owner not in sums:
+            sums[owner] = package_checksums(owner, info)
+        expected = next((sums[owner][c] for c in dict.fromkeys((path, real, real.replace("/usr/", "/", 1), "/usr" + real)) if c in sums[owner]), None)
+        if expected is not None and md5_of(real) == expected:
+            verified.append(path)
+        else:
+            kept.append(row)
+    return kept, verified
+
+
 def read_json(path):
     try:
         with open(path) as handle:
@@ -181,7 +250,12 @@ def scan(state=None, accept=False, now=None, patterns=None, extra=None):
     else:
         report["baseline_time"] = int(baseline.get("time", now))
         old = baseline.get("files") if isinstance(baseline.get("files"), dict) else {}
-        report["changes"], report["more"] = compare(old, current, kinds, package_manager_ran_since(report["baseline_time"]))
+        changes, report["more"] = compare(old, current, kinds, package_manager_ran_since(report["baseline_time"]))
+        report["changes"], verified = split_package_updates(changes)
+        report["verified"] = len(verified)
+        if verified:  # these now match their package: roll the baseline forward for just those files
+            old.update({path: current[path] for path in verified if path in current})
+            write_json(baseline_file, {"time": baseline.get("time", now), "files": old}, 0o600)
     write_json(os.path.join(state, "report.json"), report, 0o644)
     return report
 

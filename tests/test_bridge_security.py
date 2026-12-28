@@ -329,3 +329,29 @@ class ServerProbe(unittest.TestCase):
         out = bridge.probe_one("127.0.0.1", 1, timeout=1)
         self.assertFalse(out["up"])
         self.assertTrue(out["error"])
+
+
+class LastLoginSources(unittest.TestCase):
+    def test_lastlog_table_skips_never_and_header(self):
+        rows = ["Username         Port     From             Latest",
+                "root                                       **Never logged in**",
+                "ubuntu           pts/0    103.177.27.55    Mon Dec 28 11:26:01 +0530 2026"]
+        self.assertEqual(bridge.parse_lastlog(rows)["ubuntu"], "Dec 28 11:26:01 +0530 2026")
+        self.assertEqual(list(bridge.parse_lastlog(rows)), ["ubuntu"])
+
+    def test_last_output_gives_the_newest_time_per_user(self):
+        rows = ["ubuntu   pts/1        103.177.27.55    Mon Dec 28 11:26:40 2026   still logged in",
+                "ubuntu   pts/0        103.177.27.55    Mon Dec 28 11:26:01 2026   still logged in",
+                "deck     pts/0        10.0.0.9         Sun Dec 14 16:27:58 2026 - Sun Dec 14 16:40:00 2026  (00:12)",
+                "reboot   system boot  7.0.0-1021-aws   Mon Dec 28 11:25:00 2026   still running",
+                "",
+                "wtmp begins Thu Oct 16 05:24:00 2026"]
+        got = bridge.parse_last(rows)
+        self.assertEqual(got["ubuntu"], "Mon Dec 28 11:26:40 2026")
+        self.assertEqual(got["deck"], "Sun Dec 14 16:27:58 2026")
+        self.assertNotIn("reboot", got)
+        self.assertNotIn("wtmp", got)
+
+    def test_nothing_to_parse_gives_nothing(self):
+        self.assertEqual(bridge.parse_last([]), {})
+        self.assertEqual(bridge.parse_lastlog(["", "garbage"]), {})

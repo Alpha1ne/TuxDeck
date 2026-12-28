@@ -751,12 +751,39 @@ def parse_accounts(passwd_text, group_text, logins):
     return rows
 
 
-def accounts_snapshot():
+LAST_TIME = re.compile(r"([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d(?::\d\d)?(?: \d{4})?)")
+
+
+def parse_lastlog(lines):
+    """Output of lastlog or lastlog2: a table with the time in the last columns; 'Never logged in' rows are skipped."""
     logins = {}
-    for line in run(["lastlog"]):
+    for line in lines:
         parts = line.split(None, 1)
         if len(parts) == 2 and "Never logged in" not in line and not line.startswith("Username"):
             logins[parts[0]] = " ".join(parts[1].split()[-5:])[:40]
+    return logins
+
+
+def parse_last(lines):
+    """Output of `last -w -F` (newest first), used where lastlog is gone, as on Ubuntu 26.04. The first line seen for a user wins."""
+    logins = {}
+    for line in lines:
+        user = line.split(None, 1)[0] if line.strip() else ""
+        if not user or user in ("reboot", "shutdown", "runlevel", "wtmp", "btmp") or user.startswith("wtmp"):
+            continue
+        found = LAST_TIME.search(line)
+        if found and user not in logins:
+            logins[user] = " ".join(found.group(1).split())[:40]
+    return logins
+
+
+def accounts_snapshot():
+    # lastlog is missing on newer Ubuntu releases; fall back to lastlog2 and then to the login history
+    logins = {}
+    for command, parse in ((["lastlog"], parse_lastlog), (["lastlog2"], parse_lastlog), (["last", "-w", "-F", "-n", "300"], parse_last),
+                           (["wtmpdb", "last", "-w", "-F", "-n", "300"], parse_last)):
+        for user, when in parse(run(command)).items():
+            logins.setdefault(user, when)
     try:
         passwd, group = open("/etc/passwd").read(), open("/etc/group").read()
     except OSError:

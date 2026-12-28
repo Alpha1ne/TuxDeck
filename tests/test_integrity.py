@@ -22,6 +22,10 @@ class Watch(unittest.TestCase):
         (self.root / "files").mkdir()
         self.state = str(self.root / "state")
         self.patterns = [("config", str(self.root / "files" / "*.conf")), ("program", str(self.root / "files" / "tool"))]
+        self.info = self.root / "dpkg"  # a fake /var/lib/dpkg/info, empty unless a test fills it
+        patcher = mock.patch.object(integrity, "DPKG_INFO", str(self.info))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write(self, name, text, mode=0o644):
         path = self.root / "files" / name
@@ -141,3 +145,55 @@ class Watch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackageUpdates(Watch):
+    """A file that now equals what its package ships is a normal update, not an alarm."""
+
+    def own(self, path, package="demo", shipped="new version"):
+        import hashlib
+        self.info.mkdir(exist_ok=True)
+        with open(self.info / (package + ".list"), "a") as listing:
+            listing.write(path + "\n")
+        with open(self.info / (package + ".md5sums"), "a") as sums:
+            sums.write(hashlib.md5(shipped.encode()).hexdigest() + "  " + path.lstrip("/") + "\n")
+
+    def test_a_changed_file_matching_its_package_is_verified_and_not_reported(self):
+        path = self.write("tool", "old version", 0o755)
+        self.scan(now=100)
+        self.write("tool", "new version", 0o755)
+        self.own(path)
+        report = self.scan(now=200)
+        self.assertEqual(report["changes"], [])
+        self.assertEqual(report["verified"], 1)
+        self.assertEqual(self.scan(now=300)["changes"], [])  # and the baseline moved, so it stays quiet
+
+    def test_a_changed_file_that_differs_from_its_package_is_still_reported(self):
+        path = self.write("tool", "old version", 0o755)
+        self.scan(now=100)
+        self.write("tool", "tampered", 0o755)
+        self.own(path, shipped="new version")
+        report = self.scan(now=200)
+        self.assertEqual([c["path"] for c in report["changes"]], [path])
+        self.assertEqual(report["verified"], 0)
+        self.assertEqual([c["path"] for c in self.scan(now=300)["changes"]], [path])  # not forgotten
+
+    def test_a_file_no_package_owns_is_never_verified(self):
+        path = self.write("a.conf", "one")
+        self.scan(now=100)
+        self.write("a.conf", "two")
+        self.info.mkdir(exist_ok=True)
+        self.assertEqual([c["path"] for c in self.scan(now=200)["changes"]], [path])
+
+    def test_permission_changes_are_not_waved_through(self):
+        path = self.write("tool", "old version", 0o755)
+        self.scan(now=100)
+        self.write("tool", "new version", 0o4755)
+        self.own(path)
+        self.assertEqual([c["path"] for c in self.scan(now=200)["changes"]], [path])
+
+    def test_no_dpkg_means_nothing_is_verified(self):
+        path = self.write("tool", "old version", 0o755)
+        self.scan(now=100)
+        self.write("tool", "new version", 0o755)
+        self.assertEqual([c["path"] for c in self.scan(now=200)["changes"]], [path])

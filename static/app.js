@@ -1099,11 +1099,13 @@ function showIntegrity() {
     set("fi-text", "The first check runs a few minutes after boot, then every hour. You can also press Scan now.");
   } else if (changes.length) {
     state.textContent = `${changes.length}${r.more ? "+" : ""} changed`; state.className = "badge failed";
-    set("fi-text", `Checked ${when2(r.time)}. These watched files differ from the saved baseline (${when2(r.baseline_time)}). If you made the change, press Accept changes. If not, find out who did.`);
+    set("fi-text", `Checked ${when2(r.time)}. These watched files differ from the saved baseline (${when2(r.baseline_time)}) and do not match their package's checksums. If you made the change, press Accept changes. If not, find out who did.`
+      + (r.verified ? ` ${r.verified} other file(s) changed in a software update and were accepted automatically.` : ""));
   } else {
     state.textContent = "Unchanged"; state.className = "badge running";
     set("fi-text", r.first ? `Baseline saved ${when2(r.time)}: ${r.checked} files. From now on any change is reported here.`
-      : `${r.checked} important files match the baseline from ${when2(r.baseline_time)}. Last checked ${when2(r.time)}.`);
+      : `${r.checked} important files match the baseline from ${when2(r.baseline_time)}. Last checked ${when2(r.time)}.`
+        + (r.verified ? ` ${r.verified} file(s) changed in a software update and match their package's own checksums, so they were accepted automatically.` : ""));
   }
   $("fi-table").hidden = !changes.length;
   fillTable("fi-list", changes.map((c) => {
@@ -1207,21 +1209,38 @@ function drawCharts() {
   if (security) hourly();
 }
 
+let healthTarget = ""; // the page the top-right chip opens: where the most urgent problem is
+const VIEW_NAMES = { services: "Services", security: "Security", procs: "Processes", disk: "Disk" };
+function openView(name) {
+  const button = document.querySelector(`nav [data-view="${name}"]`);
+  if (button) button.click();
+}
+
 function summarise() {
   const failed = services.filter((s) => s.active === "failed");
   const active = services.filter((s) => s.active === "active").length;
-  const alerts = failed.map((s) => `${s.name} has failed`);
+  // every item says where to look: {text, view}
+  const alerts = failed.map((s) => ({ text: `${s.name} has failed`, view: "services" }));
   const ssh = ssh24;
-  if (ssh && ssh.compromise_count) alerts.unshift("SSH login succeeded after repeated failures");
-  if (integrity && integrity.changes.length) alerts.unshift(`${integrity.changes.length} important file(s) changed`);
-  if (ssh && ssh.brute_count) alerts.push(`Brute-force pattern from ${ssh.brute_count} address(es)`);
+  if (ssh && ssh.compromise_count) alerts.unshift({ text: "SSH login succeeded after repeated failures", view: "security" });
+  if (integrity && integrity.changes.length) alerts.unshift({ text: `${integrity.changes.length} important file(s) changed`, view: "security" });
+  if (ssh && ssh.brute_count) alerts.push({ text: `Brute-force pattern from ${ssh.brute_count} address(es)`, view: "security" });
   for (const check of (security && security.checks) || []) {
-    if (check.status === "fail") alerts.push(`Security check: ${check.title}`);
+    if (check.status === "fail") alerts.push({ text: `Security check: ${check.title}`, view: "security" });
   }
-  for (const [key, label] of [["cpu", "CPU"], ["ram", "Memory"], ["disk", "Disk"]]) {
-    if (data[`${key}_percent`] >= 90) alerts.push(`${label} usage is very high`);
+  for (const [key, label, view] of [["cpu", "CPU", "procs"], ["ram", "Memory", "procs"], ["disk", "Disk", "disk"]]) {
+    if (data[`${key}_percent`] >= 90) alerts.push({ text: `${label} usage is very high`, view });
   }
-  const items = alerts.slice(0, 6).map((text) => element("li", text, "bad"));
+  const items = alerts.slice(0, 6).map((alert) => {
+    const item = element("li", alert.text, "bad");
+    item.classList.add("go");
+    item.tabIndex = 0;
+    item.setAttribute("role", "link");
+    item.title = `Open ${VIEW_NAMES[alert.view] || "the page"}`;
+    item.addEventListener("click", () => openView(alert.view));
+    item.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openView(alert.view); } });
+    return item;
+  });
   if (!items.length) {
     items.push(element("li", "No failed services", "good"), element("li", "CPU, memory and disk below 90%", "good"));
     if (ssh) items.push(element("li", "No SSH brute-force pattern", "good"));
@@ -1229,6 +1248,8 @@ function summarise() {
   $("alerts").replaceChildren(...items);
   set("health", alerts.length ? `${alerts.length} to check` : "Operational");
   $("health").className = alerts.length ? "chip bad" : "chip good";
+  healthTarget = alerts.length ? alerts[0].view : "";
+  $("health").title = healthTarget ? `Open ${VIEW_NAMES[healthTarget] || "the page"} to see the most urgent item` : "Everything looks fine";
 
   Rack.set(3, { value: !services.length ? "-" : failed.length ? `${failed.length} failed` : `${active} up`,
     sub: services.length ? `of ${services.length} services` : "", items: services.map((s) => s.active), color: failed.length ? RED : BLUE });
@@ -1512,3 +1533,5 @@ function showTheme() { $("theme-btn").textContent = `Theme: ${Theme.mode[0].toUp
 $("theme-btn").addEventListener("click", () => Theme.cycle());
 document.addEventListener("themechange", () => { showTheme(); if (typeof drawCharts === "function") drawCharts(); });
 showTheme();
+
+$("health").addEventListener("click", () => { if (healthTarget) openView(healthTarget); });

@@ -262,6 +262,12 @@ other commands or change unit files. Each change is written to the journal.
 - **Not done:** an independent audit, a penetration test of a live install, and a run of the root helpers under the real systemd sandbox on several distros.
   Treat TuxDeck as beta software and keep it behind a firewall or VPN with two-factor on.
 
+## File integrity and software updates (0.22.2)
+
+- When a watched file changes and dpkg owns it, TuxDeck compares its MD5 with the checksum in the package's own `md5sums` file. A match means the file is exactly what the distribution shipped, so it is accepted and counted ("verified"). A mismatch stays reported.
+- This trusts the package database already on the server: an attacker who can rewrite both a binary and `/var/lib/dpkg/info/*.md5sums` as root can hide a change, but that attacker already controls the machine and the baseline file.
+- Only content changes are verified. A change of permissions or owner is always reported. Systems without dpkg keep the old behaviour (flagged, marked "probably a software update").
+
 ## Known limitations
 
 - ATT&CK tags are heuristics from SSH log lines. They point at things to look at; they are not proof.

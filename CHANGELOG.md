@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.22.2
+- Fixed: the firewall, alerts and process-management helper did not start on servers where ufw is installed but has never been switched on
+  (`/var/lib/ufw` does not exist, so systemd refused to set up the helper's sandbox). The Firewall, Alerts and Processes "Manage" features showed
+  "The firewall helper did not answer". The ufw folders are now optional in the helper's unit file, and a test guards it
+- Fixed: the Users page showed "never" for every last login on Ubuntu 26.04, which no longer has `lastlog`. It now falls back to `lastlog2` and to the login history (`last`)
+- Changed: the file integrity watch no longer raises "important files changed" after a normal software update. A changed file that exactly matches the checksum its dpkg package records is accepted automatically and counted; a file that differs from its package (edited by hand or tampered with) is still reported. Permission and owner changes are never waved through
+- Changed: the "N to check" chip at the top right and each item under "Needs attention" are now clickable and open the page where the problem is (Security for file changes and SSH, Services for failed services, Processes or Disk for high usage)
+
 ## 0.22.1
 - Security hardening from a fuzzing pass: unit, user, host and token checks no longer accept a trailing newline; downloading a named pipe is refused
   instead of hanging; log search refuses non-text fields
