@@ -86,6 +86,40 @@ elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1;
     echo "Firewall is on. To allow access: sudo firewall-cmd --permanent --add-port=9443/tcp && sudo firewall-cmd --reload"
 fi
 
+# Administrators can also change things from the dashboard (start/stop services, firewall blocks, end processes,
+# alert settings). Everyone else can only look. Asked, never assumed: sudo rights are the keys to the server.
+offer_admin() {
+    local name="$1" admin_group="" answer="${TUXDECK_ADMIN:-}"
+    for g in sudo wheel admin; do getent group "$g" >/dev/null && { admin_group="$g"; break; }; done
+    [ -n "$admin_group" ] || return 0
+    if id -nG "$name" | tr ' ' '\n' | grep -qx "$admin_group"; then
+        echo "'$name' is already an administrator ($admin_group), so the dashboard's change buttons will work."; return 0
+    fi
+    if [ -z "$answer" ]; then
+        echo
+        echo "Administrator rights let '$name' change things from the dashboard (services, firewall blocks, processes, alerts)"
+        echo "and also run sudo on this server. Without them the account can only look."
+        read -rp "Make '$name' an administrator ($admin_group group)? [y/N]: " answer </dev/tty
+    fi
+    if [[ "$answer" == [yY]* ]]; then
+        usermod -aG "$admin_group" "$name" && echo "'$name' added to '$admin_group'. Log in again for it to take effect."
+    else
+        echo "'$name' can look but not change. Later: sudo usermod -aG $admin_group $name"
+    fi
+}
+
+# The Docker page needs the docker group. That group equals root on the server, so it is asked about separately.
+offer_docker() {
+    local name="$1" answer="${TUXDECK_DOCKER:-}"
+    getent group docker >/dev/null || return 0
+    id -nG "$name" | tr ' ' '\n' | grep -qx docker && return 0
+    if [ -z "$answer" ]; then
+        read -rp "Let '$name' see Docker containers on the Docker page? Members of the docker group are effectively root. [y/N]: " answer </dev/tty
+    fi
+    [[ "$answer" == [yY]* ]] && usermod -aG docker "$name" && echo "'$name' added to the docker group."
+    return 0
+}
+
 # Offer to set up a login user. Skipped when there is no terminal to ask on.
 setup_user() {
     local name answer created=0
@@ -107,6 +141,8 @@ setup_user() {
     # Only members of tuxdeck-users can log in. Also let them read the system log.
     usermod -aG tuxdeck-users "$name"
     getent group systemd-journal >/dev/null && usermod -aG systemd-journal "$name"
+    offer_admin "$name"
+    offer_docker "$name"
     if [ "$created" -eq 0 ]; then
         read -rp "User '$name' already exists. Set a new password? [y/N]: " answer </dev/tty
         if ! [[ "$answer" == [yY] ]]; then

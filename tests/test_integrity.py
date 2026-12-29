@@ -197,3 +197,13 @@ class PackageUpdates(Watch):
         self.scan(now=100)
         self.write("tool", "new version", 0o755)
         self.assertEqual([c["path"] for c in self.scan(now=200)["changes"]], [path])
+
+
+class OddRows(Watch):
+    def test_odd_rows_are_kept_not_verified_and_do_not_crash(self):
+        rows = [{"path": "/etc/a\0b", "state": "changed", "what": ["contents"], "kind": "config"},
+                {"path": "/etc/x", "state": "changed", "what": "junk", "kind": "config"},
+                {"path": 5, "state": "changed", "what": ["contents"], "kind": "config"}]
+        kept, verified = integrity.split_package_updates(rows, str(self.info))
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(verified, [])

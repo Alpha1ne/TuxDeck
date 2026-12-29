@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.3
+- The installer now asks whether the dashboard user should be an administrator (sudo/wheel group), so the change buttons work right after installing, and separately whether it may see Docker.
+  Both default to No; `TUXDECK_ADMIN=yes` and `TUXDECK_DOCKER=yes` answer without a prompt
+- README: new dark and light screenshots (sample data); another security pass (static scan, dependency audit, fuzzing of the new parsers); package verification now keeps odd rows instead of risking a crash
+
 ## 0.22.2
 - Fixed: the firewall, alerts and process-management helper did not start on servers where ufw is installed but has never been switched on
   (`/var/lib/ufw` does not exist, so systemd refused to set up the helper's sandbox). The Firewall, Alerts and Processes "Manage" features showed

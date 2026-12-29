@@ -201,6 +201,9 @@ def split_package_updates(changes, info=None):
     index, sums, kept, verified = dpkg_index(info), {}, [], []
     for row in changes:
         path = row["path"]
+        if not isinstance(path, str) or "\0" in path or not isinstance(row.get("what"), list):
+            kept.append(row)  # never verify anything odd
+            continue
         real = os.path.realpath(path)
         owner = next((index[c] for c in dict.fromkeys((path, real, real.replace("/usr/", "/", 1), "/usr" + real)) if c in index), None)
         if owner is None or row["state"] == "removed" or (row["state"] != "new" and row["what"] != ["contents"]):

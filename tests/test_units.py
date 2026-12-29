@@ -28,3 +28,13 @@ class WritablePaths(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Installer(unittest.TestCase):
+    def test_installer_is_valid_bash_and_asks_before_granting_admin(self):
+        import subprocess
+        script = UNITS.parent / "install.sh"
+        self.assertEqual(subprocess.run(["bash", "-n", str(script)]).returncode, 0)
+        text = script.read_text()
+        self.assertIn("[y/N]", text.split("offer_admin()", 1)[1].split("offer_docker()", 1)[0])  # default is No
+        self.assertIn("TUXDECK_ADMIN", text)

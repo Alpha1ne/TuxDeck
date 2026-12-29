@@ -19,11 +19,23 @@ Shown with sample data.
 
 ![Overview with the 3D server rack](docs/overview.png)
 
+The same page in the **light theme** (the Theme button cycles Auto, Light and Dark):
+
+![Overview in the light theme](docs/overview-light.png)
+
 ![Services with a health ribbon](docs/services.png)
+
+![Services in the light theme](docs/services-light.png)
+
+![Processes page](docs/processes.png)
+
+![Processes in the light theme](docs/processes-light.png)
 
 ![Ports page](docs/ports.png)
 
-![Security panel with hygiene checks, history and the attacker globe](docs/security.png)
+![Security panel with file integrity, hygiene checks, history and the attacker globe](docs/security.png)
+
+![Security in the light theme](docs/security-light.png)
 
 ![History page](docs/history.png)
 
@@ -168,6 +180,16 @@ sudo usermod -aG tuxdeck-users,systemd-journal deck
 ```
 
 `tuxdeck-users` is the group allowed to log in to the dashboard, and `systemd-journal` lets the account read system logs.
+
+**Who may change things?** Anyone in `tuxdeck-users` can look. Only **administrators** (the `sudo` group, or `wheel` on Red Hat family systems) can use the change buttons:
+start/stop services, block addresses, alert settings, accept file changes, end or renice processes. The installer asks about this when it creates or updates your dashboard user:
+
+| Question | Default | What it does |
+|---|---|---|
+| Make the user an administrator? | No | adds the user to `sudo` (or `wheel`); this also lets them run `sudo` on the server |
+| Let the user see Docker? | No | adds the user to `docker`, which is effectively root, so it is asked on its own |
+
+To answer without being asked (for scripts): `sudo TUXDECK_ADMIN=yes TUXDECK_DOCKER=no bash install.sh`. Later, by hand: `sudo usermod -aG sudo <username>`, then log in again.
 The installer prints the certificate fingerprint; see [SECURITY.md](SECURITY.md#https-and-the-certificate).
 
 ### Upgrading
@@ -189,6 +211,7 @@ If a firewall is active, allow port `9443/tcp` from your own network only.
 | Restart | `sudo systemctl restart tuxdeck` |
 | View TuxDeck's logs | `sudo journalctl -u tuxdeck` |
 | Allow another user | `sudo usermod -aG tuxdeck-users <username>` |
+| Let a user change things (administrator) | `sudo usermod -aG sudo <username>`, then log in again |
 
 Tips: the **Compact** button in the header switches to larger text, the **Tools** page lists what is installed and running, the **Security** page shows login attempts,
 and the **Motion on** button in the header turns animations off if the Overview feels heavy.
@@ -276,15 +299,11 @@ CPU, memory, disk and load then update every 10 seconds. The token only reads th
 
 ## Processes page
 
-![Processes](docs/processes.png)
-
 A sortable, filterable list of running processes (CPU like `top`, memory, priority, threads, age), refreshed every 3 seconds. Anyone who can log in can look; only
 administrators (the `sudo` group) can end, pause/resume or renice a process. TuxDeck itself, SSH, networking, systemd, dbus and kernel threads are protected, and
 the process number, start time and name are re-checked before anything is sent, so a recycled number can never hit the wrong program.
 
 ## Light theme and installing as an app
-
-![Light theme](docs/light-theme.png)
 
 The **Theme** button in the top bar cycles Auto, Light and Dark. To install TuxDeck as an app on a phone or laptop, open it over a **trusted** HTTPS address
 (see the DuckDNS section; browsers refuse service workers on a self-signed certificate) and use the browser's *Install* / *Add to Home screen*.
@@ -417,7 +436,7 @@ password typed at a hidden prompt, sends a test message and only then turns on t
 
 The full explanation is in [SECURITY.md](SECURITY.md). In short:
 
-- **Status: beta.** Version 0.22.1 had a static scan, a dependency audit and fuzzing of the root helper and parsers (60,000+ hostile requests, no command injection).
+- **Status: beta.** Version 0.22.3 had a static scan, a dependency audit and fuzzing of the root helper and the parsers (100,000+ hostile inputs, no command injection).
   It has **not** had an independent audit or a penetration test. Run it behind a firewall or VPN, turn on two-factor, and read the limits in SECURITY.md first.
 
 - Only members of `tuxdeck-users` can log in. Root and `nologin` accounts are refused, and every kind of

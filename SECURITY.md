@@ -262,6 +262,15 @@ other commands or change unit files. Each change is written to the journal.
 - **Not done:** an independent audit, a penetration test of a live install, and a run of the root helpers under the real systemd sandbox on several distros.
   Treat TuxDeck as beta software and keep it behind a firewall or VPN with two-factor on.
 
+## Checks done for 0.22.3
+
+A second pass on top of the 0.22.1 checks, after the helper, last-login, package-verification and installer changes:
+
+- Static scan (bandit) and dependency audit (pip-audit) again: nothing new (the one medium note is the fixed `https://api.telegram.org` address).
+- The new parsers (login history, package checksums) were fuzzed with about 35,000 random inputs. One odd case (a path containing a NUL byte) could raise an error; such rows are now kept and never verified.
+- The installer's questions were tested with stand-in commands: administrator and Docker rights are only granted on an explicit yes (or `TUXDECK_ADMIN=yes` / `TUXDECK_DOCKER=yes`), the default is no, and an already-admin account is not asked again.
+- Still not done: an independent audit, a penetration test of a live install, and a run of the root helpers on several distributions.
+
 ## File integrity and software updates (0.22.2)
 
 - When a watched file changes and dpkg owns it, TuxDeck compares its MD5 with the checksum in the package's own `md5sums` file. A match means the file is exactly what the distribution shipped, so it is accepted and counted ("verified"). A mismatch stays reported.
